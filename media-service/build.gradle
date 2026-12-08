@@ -1,0 +1,49 @@
+plugins {
+    id 'java'
+    id 'io.quarkus' version "${quarkusVersion}"
+}
+
+group = 'by.parakhnevich'
+version = '1.0.0'
+
+java {
+    sourceCompatibility = '21'
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation enforcedPlatform("io.quarkus.platform:quarkus-bom:${quarkusVersion}")
+    implementation enforcedPlatform(
+            "io.quarkiverse.amazonservices:quarkus-amazon-services-bom:${amazonServicesVersion}"
+    )
+
+    implementation 'io.quarkus:quarkus-rest'
+    implementation 'io.quarkus:quarkus-rest-jsonb'
+    implementation 'io.quarkus:quarkus-arc'
+
+    // Kafka (SmallRye Reactive Messaging)
+    implementation 'io.quarkus:quarkus-messaging-kafka'
+
+    // S3 storage
+    implementation 'io.quarkiverse.amazonservices:quarkus-amazon-s3'
+    implementation 'software.amazon.awssdk:url-connection-client'
+
+    // Jackson
+    implementation 'io.quarkus:quarkus-jackson'
+
+    // Health
+    implementation 'io.quarkus:quarkus-smallrye-health'
+
+    // Common module (общие DTO)
+    implementation project(":common-dto")
+
+    // Test
+    testImplementation 'io.quarkus:quarkus-junit5'
+    testImplementation 'io.rest-assured:rest-assured'
+}

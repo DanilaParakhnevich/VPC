@@ -35,6 +35,9 @@ public class Track extends BaseEntity {
     @Column(name = "track_path_id", columnDefinition = "text", unique = true)
     private String trackPathId;
 
+    @Column(name = "subtitle_path_id", columnDefinition = "text", unique = true)
+    private String subtitlePathId;
+
     @Column(name = "duration")
     private Integer duration;
 

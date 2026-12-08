@@ -8,9 +8,8 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -20,10 +19,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import javax.crypto.SecretKey;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.Map;
-
 
 /**
  * Created by agallochum on 2026-05-12
@@ -31,13 +30,16 @@ import java.util.Map;
 @Component
 public class JwtAuthFilter extends OncePerRequestFilter {
 
-    private static final Logger LOGGER = LogManager.getLogger(JwtAuthFilter.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(JwtAuthFilter.class);
 
     @Value("${jwt.secret}")
     private String jwtSecret;
 
-    @Autowired
-    private ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper;
+
+    public JwtAuthFilter(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -51,40 +53,34 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        try {
-            Claims claims = validateTokenLocally(token);
-            if (claims != null) {
-                String username = claims.getSubject();
-
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(username, null, Collections.emptyList());
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-                LOGGER.debug("User authenticated locally: {}", username);
-            } else {
-                sendError(response, "Invalid or expired token", HttpStatus.UNAUTHORIZED);
-                return;
-            }
-        } catch (Exception e) {
-            LOGGER.error("Authentication error", e);
-            sendError(response, "Authentication failed: " + e.getMessage(), HttpStatus.UNAUTHORIZED);
+        Claims claims = validateToken(token);
+        if (claims == null) {
+            sendError(response, "Invalid or expired token", HttpStatus.UNAUTHORIZED);
             return;
         }
+
+        var authentication = new UsernamePasswordAuthenticationToken(
+                claims.getSubject(), null, Collections.emptyList());
+        SecurityContextHolder.getContext().setAuthentication(authentication);
 
         filterChain.doFilter(request, response);
     }
 
-    private Claims validateTokenLocally(String token) {
+    private Claims validateToken(String token) {
         try {
-            SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes());
-            return Jwts.parserBuilder()
-                    .setSigningKey(key)
+            return Jwts.parser()
+                    .verifyWith(signingKey())
                     .build()
-                    .parseClaimsJws(token)
-                    .getBody();
+                    .parseSignedClaims(token)
+                    .getPayload();
         } catch (Exception e) {
             LOGGER.warn("Token validation failed: {}", e.getMessage());
             return null;
         }
+    }
+
+    private SecretKey signingKey() {
+        return Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
     }
 
     private String extractToken(HttpServletRequest request) {

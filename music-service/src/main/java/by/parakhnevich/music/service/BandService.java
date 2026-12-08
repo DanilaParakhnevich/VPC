@@ -4,6 +4,8 @@ import by.parakhnevich.common.dto.request.music.BandRequest;
 import by.parakhnevich.common.dto.response.music.MusicResponse;
 import by.parakhnevich.music.domain.entity.Band;
 import by.parakhnevich.music.repository.BandRepository;
+import by.parakhnevich.music.repository.GenreRepository;
+import by.parakhnevich.music.repository.MusicianRepository;
 import by.parakhnevich.music.service.exception.AlreadyExistsException;
 import by.parakhnevich.music.service.exception.NotFoundException;
 import by.parakhnevich.music.utils.mapper.BandMapper;
@@ -24,6 +26,8 @@ import java.util.Map;
 public class BandService {
 
     private final BandRepository bandRepository;
+    private final MusicianRepository musicianRepository;
+    private final GenreRepository genreRepository;
     private final BandMapper bandMapper;
 
     @Transactional
@@ -37,6 +41,10 @@ public class BandService {
                 .description(req.description())
                 .geo(req.geo())
                 .imageUrl(req.imageUrl())
+                .musicians(musicianRepository.list("id in ?1",
+                        req.musicianIds() == null ? List.of() : req.musicianIds()))
+                .genres(genreRepository.list("id in ?1",
+                        req.genreIds() == null ? List.of() : req.genreIds()))
                 .build();
         bandRepository.persist(band);
         return bandMapper.toSingle(req.requestId(), band);
@@ -53,8 +61,8 @@ public class BandService {
         Map<String, Object> params = new HashMap<>();
 
         if (req.nameLike() != null && !req.nameLike().isBlank()) {
-            jpql.append(" and lower(name) like :titleLike");
-            params.put("titleLike", "%" + req.nameLike().toLowerCase() + "%");
+            jpql.append(" and lower(name) like :nameLike");
+            params.put("nameLike", "%" + req.nameLike().toLowerCase() + "%");
         }
         if (req.geo() != null && !req.geo().isBlank()) {
             jpql.append(" and geo = :geo");
@@ -95,6 +103,12 @@ public class BandService {
         if (u.get("description") instanceof String desc) band.setDescription(desc);
         if (u.get("geo") instanceof String geo) band.setGeo(geo);
         if (u.get("imageUrl") instanceof String img) band.setImageUrl(img);
+        if (u.get("musicianIds") instanceof List<?> musicianIds) {
+            band.setMusicians(musicianRepository.list("id in ?1", musicianIds));
+        }
+        if (u.get("genreIds") instanceof List<?> genreIds) {
+            band.setGenres(genreRepository.list("id in ?1", genreIds));
+        }
 
         return bandMapper.toSingle(req.requestId(), band);
     }
@@ -105,7 +119,7 @@ public class BandService {
         if (!removed) throw new NotFoundException("Band " + req.id() + " not found");
         return MusicResponse.Deleted.builder()
                 .requestId(req.requestId())
-                .entity("BAND")
+                .deletedEntity("BAND")
                 .id(req.id())
                 .build();
     }

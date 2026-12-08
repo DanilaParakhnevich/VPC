@@ -58,6 +58,7 @@ public sealed interface MusicResponse permits
             @JsonSubTypes.Type(value = MusicResponse.GenreSingle.class, name = "GENRE"),
             @JsonSubTypes.Type(value = MusicResponse.MusicianSingle.class, name = "MUSICIAN"),
             @JsonSubTypes.Type(value = MusicResponse.CollectionSingle.class, name = "COLLECTION"),
+            @JsonSubTypes.Type(value = MusicResponse.Deleted.class, name = "DELETED"),
     })
     sealed interface Single extends MusicResponse permits BandSingle, CollectionSingle, Deleted, GenreSingle, MusicianSingle, TrackSingle {
 
@@ -73,7 +74,7 @@ public sealed interface MusicResponse permits
             String name,
             String description,
             String geo,
-            String imageUr,
+            String imageUrl,
             List<Long> musicianIds,
             List<Long> genreIds,
             LocalDateTime createdAt,
@@ -101,6 +102,7 @@ public sealed interface MusicResponse permits
             Long id,
             String title,
             String trackPathId,
+            String subtitlePathId,
             int duration,
             List<Long> bandIds,
             List<Long> collectionIds,
@@ -153,7 +155,7 @@ public sealed interface MusicResponse permits
             String requestId,
             Long id,
             String name,
-            String imageUr,
+            String imageUrl,
             LocalDate birthDate,
             List<Long> bandIds,
             LocalDateTime createdAt,
@@ -180,7 +182,7 @@ public sealed interface MusicResponse permits
             Long id,
             String title,
             String description,
-            String imageUr,
+            String imageUrl,
             String collectionType,     // ALBUM / SINGLE_OR_EP / DEMO_ALBUM
             List<Long> trackIds,
             LocalDateTime createdAt,
@@ -205,7 +207,7 @@ public sealed interface MusicResponse permits
     record Deleted(
             String requestId,
             Long id,
-            String entity,
+            String deletedEntity,
             String description,
             ResponseCode responseCode,
             LocalDateTime dateTime
@@ -213,6 +215,11 @@ public sealed interface MusicResponse permits
         public Deleted {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
+        }
+
+        @Override
+        public String entity() {
+            return deletedEntity;
         }
     }
 

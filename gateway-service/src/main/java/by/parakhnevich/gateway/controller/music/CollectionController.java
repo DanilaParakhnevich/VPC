@@ -13,29 +13,21 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /**
  * Created by agallochum on 2026-09-25
  */
 @Tag(name = "Collections", description = "Collection (album / EP / demo) management operations")
-@RequestMapping("/api/collections")
 @RestController
+@RequestMapping("/api/collections")
 public class CollectionController extends BaseMusicController {
 
-    private final ObjectMapper objectMapper;
-    @Value("${kafka.timeout:6}")
-    private long brokerTimeout = 6;
-
     public CollectionController(MusicRequestProducer producer, ObjectMapper objectMapper) {
-        super(producer);
-        this.objectMapper = objectMapper;
+        super(producer, objectMapper);
     }
 
     @Operation(summary = "Create collection")
@@ -48,33 +40,21 @@ public class CollectionController extends BaseMusicController {
     })
     @PostMapping
     public ResponseEntity<? extends MusicResponse> create(@RequestBody CreateCollectionRequestDto dto) {
-        try {
-            var req = CollectionRequest.Create.builder()
-                    .title(dto.getTitle())
-                    .description(dto.getDescription())
-                    .imageUrl(dto.getImageUrl())
-                    .collectionType(dto.getCollectionType())
-                    .trackIds(dto.getTrackIds())
-                    .build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("createCollection", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = CollectionRequest.Create.builder()
+                .title(dto.getTitle())
+                .description(dto.getDescription())
+                .imageUrl(dto.getImageUrl())
+                .collectionType(dto.getCollectionType())
+                .trackIds(dto.getTrackIds())
+                .build();
+        return execute("createCollection", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Get collection by ID")
     @GetMapping("/{id}")
     public ResponseEntity<? extends MusicResponse> getById(@PathVariable Long id) {
-        try {
-            var req = CollectionRequest.GetById.builder().id(id).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("getCollection(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = CollectionRequest.GetById.builder().id(id).build();
+        return execute("getCollection(" + id + ")", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Get collections page")
@@ -84,47 +64,29 @@ public class CollectionController extends BaseMusicController {
             @Parameter(example = "20") @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String titleLike,
             @RequestParam(required = false) String collectionType) {
-        try {
-            var req = CollectionRequest.GetAll.builder()
-                    .page(page).size(size)
-                    .titleLike(titleLike)
-                    .collectionType(collectionType)
-                    .build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("getAllCollections", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = CollectionRequest.GetAll.builder()
+                .page(page).size(size)
+                .titleLike(titleLike)
+                .collectionType(collectionType)
+                .build();
+        return execute("getAllCollections", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Update collection (partial)")
     @PutMapping("/{id}")
+    @SuppressWarnings("unchecked")
     public ResponseEntity<? extends MusicResponse> update(
             @PathVariable Long id,
             @RequestBody UpdateCollectionRequestDto dto) {
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> updates = objectMapper.convertValue(dto, Map.class);
-            var req = CollectionRequest.Update.builder().id(id).updates(updates).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("updateCollection(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        Map<String, Object> updates = objectMapper.convertValue(dto, Map.class);
+        var req = CollectionRequest.Update.builder().id(id).updates(updates).build();
+        return execute("updateCollection(" + id + ")", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Delete collection")
     @DeleteMapping("/{id}")
     public ResponseEntity<? extends MusicResponse> delete(@PathVariable Long id) {
-        try {
-            var req = CollectionRequest.Delete.builder().id(id).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("deleteCollection(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = CollectionRequest.Delete.builder().id(id).build();
+        return execute("deleteCollection(" + id + ")", () -> producer.sendAndReceive(req));
     }
 }

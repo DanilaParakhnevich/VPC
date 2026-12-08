@@ -10,12 +10,12 @@ FROM eclipse-temurin:21-jre-jammy
 
 WORKDIR /app
 
-RUN addgroup --system --gid 1000 appgroup && \
-    adduser --system --uid 1000 --gid 1000 appuser
-
-RUN mkdir -p /var/log/gateway-service && \
-    chown -R appuser:appgroup /var/log/gateway-service && \
-    chmod 755 /var/log/gateway-service
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && addgroup --system --gid 1000 appgroup \
+    && adduser --system --uid 1000 --gid 1000 appuser \
+    && mkdir -p /var/log/gateway-service \
+    && chown -R appuser:appgroup /var/log/gateway-service
 
 COPY --from=builder /app/gateway-service/build/libs/*.jar app.jar
 
@@ -24,4 +24,4 @@ USER appuser
 EXPOSE 8080
 EXPOSE 5005
 
-ENTRYPOINT ["java", "-jar", "app.jar", "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"]
+ENTRYPOINT ["java", "-jar", "app.jar"]

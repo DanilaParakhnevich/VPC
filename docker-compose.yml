@@ -28,13 +28,14 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:latest
     container_name: seaweedfs
-    command: server -dir=/data -s3
+    command: server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json
     ports:
       - "${SEAWEEDFS_S3_PORT:-8333}:8333" # S3 API
       - "${SEAWEEDFS_MANAGEMENT_PORT:-9333}:9333" # Master
-      - "${SEAWEEDFS_FILER_PORT-8888}:8888" # Filer UI/API
+      - "${SEAWEEDFS_FILER_PORT:-8888}:8888" # Filer UI/API
     volumes:
-      - ${SEAWEEDFS_DATA:-/mnt/data}:/data
+      - seaweedfs_data:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
     healthcheck:
       test:
         [
@@ -49,20 +50,6 @@ services:
     networks:
       - s3-network
 
-  redis:
-    image: redis:7-alpine
-    container_name: redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    command: [ "redis-server", "--appendonly", "yes" ]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   gateway-service:
     build:
       context: .
@@ -74,6 +61,7 @@ services:
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: broker:9092
       SPRING_KAFKA_CONSUMER_GROUP_ID: gateway
+      JWT_SECRET: ${JWT_SECRET}
       LOG_LEVEL: ${GATEWAY_LOG_LEVEL:-DEBUG}
       ACTUATOR_USER: ${GATEWAY_ACTUATOR_USER:-admin}
       ACTUATOR_PASSWORD: ${GATEWAY_ACTUATOR_PASSWORD:-admin123}
@@ -99,7 +87,7 @@ services:
     environment:
       POSTGRES_DB: ${USERS_DB_NAME:-users}
       POSTGRES_USER: ${USERS_DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${USERS_DB_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${USERS_DB_PASSWORD:-1234}
     ports:
       - "${USER_SERVICE_DATABASE_PORT:-5432}:5432"
     volumes:
@@ -129,6 +117,7 @@ services:
       DATASOURCE_DATABASE: users
       DATASOURCE_USERNAME: ${USERS_DB_USER:-postgres}
       DATASOURCE_PASSWORD: ${USERS_DB_PASSWORD:-1234}
+      JWT_SECRET: ${JWT_SECRET}
       JPA_SHOW_SQL: ${USERS_SHOW_SQL:-false}
       LOG_LEVEL: ${USERS_LOG_LEVEL:-DEBUG}
       ACTUATOR_USER: ${USERS_ACTUATOR_USER:-admin}
@@ -140,7 +129,7 @@ services:
     volumes:
       - user_logs:/var/log/user-service
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8080/actuator/health" ]
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/q/health" ]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -198,7 +187,7 @@ services:
     volumes:
       - music_logs:/var/log/music-service
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8080/actuator/health" ]
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/q/health" ]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -208,13 +197,48 @@ services:
       - s3-network
       - broker-network
 
+  media-service:
+    build:
+      context: .
+      dockerfile: media-service/Dockerfile
+    container_name: media-service
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVER: broker:9092
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:8333}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-any}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-any}
+      S3_BUCKET: ${S3_BUCKET:-media}
+      LOG_LEVEL: ${MEDIA_LOG_LEVEL:-DEBUG}
+      JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
+    ports:
+      - "${MEDIA_SERVICE_SERVER_PORT:-8084}:8080"
+      - "${MEDIA_SERVICE_DEBUGGER_PORT:-5008}:5005"
+    volumes:
+      - media_logs:/var/log/media-service
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/q/health" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    networks:
+      - s3-network
+      - broker-network
+
 volumes:
-  redis_data:
+  seaweedfs_data:
   gateway_logs:
   user_postgres_data:
   music_postgres_data:
   user_logs:
   music_logs:
+  media_logs:
 
 networks:
   broker-network:

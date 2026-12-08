@@ -31,7 +31,8 @@ public sealed interface BandRequest extends MusicRequest permits
             String name,
             String description,
             String geo,
-            List<Integer> genres
+            List<Long> musicianIds,
+            List<Long> genreIds
     ) implements BandRequest {
         public Create {
             if (requestId == null) requestId = UUID.randomUUID().toString();
@@ -60,6 +61,8 @@ public sealed interface BandRequest extends MusicRequest permits
     ) implements BandRequest {
         public GetAll {
             if (requestId == null) requestId = UUID.randomUUID().toString();
+            if (page == null) page = 0;
+            if (size == null || size <= 0) size = 20;
         }
     }
 

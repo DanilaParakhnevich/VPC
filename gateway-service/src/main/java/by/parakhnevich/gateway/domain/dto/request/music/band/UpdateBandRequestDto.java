@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 
+import java.util.List;
+
 @Getter
 @Setter
 @Builder
@@ -13,8 +15,6 @@ import lombok.*;
 @Schema(description = "Partial update - only provided fields change")
 public class UpdateBandRequestDto {
 
-    @Schema(description = "Band ID", example = "42", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Long id;
     @Schema(example = "Opeth")
     private String name;
     @Schema(example = "Progressive metal")
@@ -23,4 +23,8 @@ public class UpdateBandRequestDto {
     private String geo;
     @Schema(example = "a3f8b2c1")
     private String imageUrl;
+    @Schema(description = "Musician IDs (replaces the whole list)", example = "[1, 2]")
+    private List<Long> musicianIds;
+    @Schema(description = "Genre IDs (replaces the whole list)", example = "[3]")
+    private List<Long> genreIds;
 }

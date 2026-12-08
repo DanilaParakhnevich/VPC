@@ -54,6 +54,8 @@ public sealed interface TrackRequest extends MusicRequest permits
     ) implements TrackRequest {
         public GetAll {
             if (requestId == null) requestId = UUID.randomUUID().toString();
+            if (page == null) page = 0;
+            if (size == null || size <= 0) size = 20;
         }
     }
 

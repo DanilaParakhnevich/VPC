@@ -1,19 +1,60 @@
 package by.parakhnevich.common.dto.response.media;
 
-import lombok.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.With;
+
+import java.util.List;
 
 /**
  * Created by agallochum on 2026-09-22
  */
-@ToString
-@Getter
-@Setter
 @Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class MediaResponse {
+@With
+public record MediaResponse(
+        String requestId,
+        ResponseCode responseCode,
+        List<MediaUrl> urls,
+        String message
+) {
+    public MediaResponse {
+        if (responseCode == null) responseCode = ResponseCode.OK;
+        if (urls == null) urls = List.of();
+    }
 
-    private String key;
-    private long expiresIn;
+    @JsonIgnore
+    public boolean isSuccess() {
+        return responseCode == ResponseCode.OK;
+    }
 
+    @Builder
+    public record MediaUrl(
+            String key,
+            String url,
+            MediaUrlType type,
+            long expiresIn
+    ) {
+    }
+
+    public enum MediaUrlType {
+        AUDIO,
+        SUBTITLE,
+        VIDEO,
+        PHOTO
+    }
+
+    @Getter
+    public enum ResponseCode {
+        NOT_FOUND(404),
+        BAD_REQUEST(400),
+        TIMEOUT(408),
+        OK(200);
+
+        private final int code;
+
+        ResponseCode(int code) {
+            this.code = code;
+        }
+    }
 }

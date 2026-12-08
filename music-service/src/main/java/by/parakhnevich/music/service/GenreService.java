@@ -77,7 +77,14 @@ public class GenreService {
                 .orElseThrow(() -> new NotFoundException("Genre " + req.id() + " not found"));
 
         var u = req.updates();
-        if (u.get("title") instanceof String title) genre.setTitle(title);
+        if (u.get("title") instanceof String title && !title.isBlank()) {
+            if (!title.equals(genre.getTitle())) {
+                genreRepository.find("title", title).firstResultOptional().ifPresent(g -> {
+                    throw new AlreadyExistsException("Genre '" + title + "' already exists");
+                });
+            }
+            genre.setTitle(title);
+        }
         if (u.get("description") instanceof String desc) genre.setDescription(desc);
 
         return genreMapper.toSingle(req.requestId(), genre);
@@ -89,7 +96,7 @@ public class GenreService {
         if (!removed) throw new NotFoundException("Genre " + req.id() + " not found");
         return MusicResponse.Deleted.builder()
                 .requestId(req.requestId())
-                .entity("GENRE")
+                .deletedEntity("GENRE")
                 .id(req.id())
                 .build();
     }

@@ -30,18 +30,11 @@ public class CollectionService {
 
     @Transactional
     public MusicResponse.CollectionSingle create(CollectionRequest.Create req) {
-        Collection.CollectionType type;
-        try {
-            type = Collection.CollectionType.valueOf(req.collectionType());
-        } catch (IllegalArgumentException e) {
-            throw new BadRequestException("Unknown collection type: " + req.collectionType());
-        }
-
         var collection = Collection.builder()
                 .title(req.title())
                 .description(req.description())
                 .imageUrl(req.imageUrl())
-                .collectionType(type)
+                .collectionType(parseType(req.collectionType()))
                 .tracks(req.trackIds() == null ? List.of() : trackRepository.list("id in ?1", req.trackIds()))
                 .build();
         collectionRepository.persist(collection);
@@ -64,7 +57,7 @@ public class CollectionService {
         }
         if (req.collectionType() != null && !req.collectionType().isBlank()) {
             jpql.append(" and collectionType = :type");
-            params.put("type", Collection.CollectionType.valueOf(req.collectionType()));
+            params.put("type", parseType(req.collectionType()));
         }
 
         var query = collectionRepository.find(jpql.toString(), params);
@@ -94,7 +87,7 @@ public class CollectionService {
         if (u.get("description") instanceof String desc) collection.setDescription(desc);
         if (u.get("imageUrl") instanceof String img) collection.setImageUrl(img);
         if (u.get("collectionType") instanceof String type) {
-            collection.setCollectionType(Collection.CollectionType.valueOf(type));
+            collection.setCollectionType(parseType(type));
         }
         if (u.get("trackIds") instanceof List<?> trackIds) {
             collection.setTracks(trackRepository.list("id in ?1", trackIds));
@@ -109,8 +102,16 @@ public class CollectionService {
         if (!removed) throw new NotFoundException("Collection " + req.id() + " not found");
         return MusicResponse.Deleted.builder()
                 .requestId(req.requestId())
-                .entity("COLLECTION")
+                .deletedEntity("COLLECTION")
                 .id(req.id())
                 .build();
+    }
+
+    private Collection.CollectionType parseType(String type) {
+        try {
+            return Collection.CollectionType.valueOf(type.trim().toUpperCase());
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new BadRequestException("Unknown collection type: " + type);
+        }
     }
 }

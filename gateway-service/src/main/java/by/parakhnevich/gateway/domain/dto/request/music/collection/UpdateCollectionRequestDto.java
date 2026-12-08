@@ -15,9 +15,6 @@ import java.util.List;
 @Schema(description = "Partial update - only provided fields change")
 public class UpdateCollectionRequestDto {
 
-    @Schema(description = "Collection ID", example = "42", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Long id;
-
     @Schema(example = "Deliverance")
     private String title;
     @Schema(example = "Updated description")

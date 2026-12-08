@@ -52,20 +52,24 @@ public class TrackService {
     }
 
     public MusicResponse.Page getAll(TrackRequest.GetAll req) {
-        var jpql = new StringBuilder("1=1");
+        var jpql = new StringBuilder("select t from Track t where 1=1");
         Map<String, Object> params = new HashMap<>();
 
         if (req.titleLike() != null && !req.titleLike().isBlank()) {
-            jpql.append(" and lower(title) like :titleLike");
+            jpql.append(" and lower(t.title) like :titleLike");
             params.put("titleLike", "%" + req.titleLike().toLowerCase() + "%");
         }
         if (req.bandId() != null) {
-            jpql.append(" and :bandId in (select b.id from Band b join b.tracks t where t.id = id)");
+            jpql.append(" and exists (select 1 from t.bands b where b.id = :bandId)");
             params.put("bandId", req.bandId());
         }
         if (req.genreId() != null) {
-            jpql.append(" and :genreId in (select g.id from Genre g join g.tracks t where t.id = id)");
+            jpql.append(" and exists (select 1 from t.genres g where g.id = :genreId)");
             params.put("genreId", req.genreId());
+        }
+        if (req.musicianId() != null) {
+            jpql.append(" and exists (select 1 from t.bands b join b.musicians m where m.id = :musicianId)");
+            params.put("musicianId", req.musicianId());
         }
 
         var query = trackRepository.find(jpql.toString(), params);
@@ -93,6 +97,7 @@ public class TrackService {
         var u = req.updates();
         if (u.get("title") instanceof String title) track.setTitle(title);
         if (u.get("trackPathId") instanceof String path) track.setTrackPathId(path);
+        if (u.get("subtitlePathId") instanceof String path) track.setSubtitlePathId(path);
         if (u.get("duration") instanceof Number dur) track.setDuration(dur.intValue());
         if (u.get("bandIds") instanceof List<?> bandIds)
             track.setBands(bandRepository.list("id in ?1", bandIds));
@@ -110,7 +115,7 @@ public class TrackService {
         if (!removed) throw new NotFoundException("Track " + req.id() + " not found");
         return MusicResponse.Deleted.builder()
                 .requestId(req.requestId())
-                .entity("TRACK")
+                .deletedEntity("TRACK")
                 .id(req.id())
                 .build();
     }

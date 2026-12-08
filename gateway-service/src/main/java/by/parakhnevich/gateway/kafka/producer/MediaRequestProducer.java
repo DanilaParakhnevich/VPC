@@ -1,0 +1,66 @@
+package by.parakhnevich.gateway.kafka.producer;
+
+import by.parakhnevich.common.dto.request.media.MediaRequest;
+import by.parakhnevich.common.dto.response.media.MediaResponse;
+import by.parakhnevich.gateway.kafka.RequestReplyClient;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.stereotype.Service;
+
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * Created by agallochum on 2026-12-08
+ */
+@Service
+public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
+
+    public MediaRequestProducer(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper) {
+        super(kafkaTemplate, objectMapper, "media-request", MediaResponse.class,
+                MediaResponse::requestId,
+                id -> MediaResponse.builder()
+                        .requestId(id)
+                        .responseCode(MediaResponse.ResponseCode.TIMEOUT)
+                        .message("media-service did not respond")
+                        .build());
+    }
+
+    @KafkaListener(topics = "media-response")
+    public void handleResponse(String payload) {
+        complete(payload);
+    }
+
+    public CompletableFuture<MediaResponse> createUploadUrls(Long objectId, String contentType)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.CREATE_UPLOAD)
+                .kind(MediaRequest.MediaKind.MUSIC)
+                .objectId(String.valueOf(objectId))
+                .contentType(contentType)
+                .build());
+    }
+
+    public CompletableFuture<MediaResponse> createDownloadUrls(String audioKey, String subtitleKey)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.CREATE_DOWNLOAD)
+                .audioKey(audioKey)
+                .subtitleKey(subtitleKey)
+                .build());
+    }
+
+    public CompletableFuture<MediaResponse> delete(String audioKey, String subtitleKey)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.DELETE)
+                .audioKey(audioKey)
+                .subtitleKey(subtitleKey)
+                .build());
+    }
+
+    private CompletableFuture<MediaResponse> send(MediaRequest request) throws JsonProcessingException {
+        return super.send(request.requestId(), request);
+    }
+}

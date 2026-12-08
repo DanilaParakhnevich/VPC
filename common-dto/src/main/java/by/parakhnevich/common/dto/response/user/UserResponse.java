@@ -16,7 +16,7 @@ import java.util.List;
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "responseType", visible = false)
 @JsonSubTypes({
         @JsonSubTypes.Type(value = UserResponse.Single.class, name = "SINGLE"),
-        @JsonSubTypes.Type(value = UserResponse.Page.class, name = "Page"),
+        @JsonSubTypes.Type(value = UserResponse.Page.class, name = "PAGE"),
         @JsonSubTypes.Type(value = UserResponse.ErrorResponse.class, name = "ERROR"),
 })
 public sealed interface UserResponse permits

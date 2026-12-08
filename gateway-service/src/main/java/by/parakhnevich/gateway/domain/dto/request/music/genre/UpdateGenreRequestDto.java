@@ -12,9 +12,6 @@ import lombok.*;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class UpdateGenreRequestDto {
 
-    @Schema(description = "Genre ID", example = "42", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Long id;
-
     @Schema(example = "Progressive Metal")
     private String title;
     @Schema(example = "Updated description")

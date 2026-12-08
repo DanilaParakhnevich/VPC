@@ -2,7 +2,6 @@ plugins {
     id 'java'
     id 'io.quarkus' version "${quarkusVersion}"
     id 'io.freefair.lombok' version "${lombokVersion}"
-    id 'org.flywaydb.flyway' version "${flywayVersion}"
 }
 
 group = 'by.parakhnevich'
@@ -26,15 +25,15 @@ dependencies {
             "io.quarkiverse.amazonservices:quarkus-amazon-services-bom:${amazonServicesVersion}"
     )
 
-    implementation "io.quarkus:quarkus-rest"
-    implementation "io.quarkus:quarkus-rest-jsonb"
+    implementation 'io.quarkus:quarkus-rest'
+    implementation 'io.quarkus:quarkus-rest-jsonb'
 
     // Quarkus core
     implementation 'io.quarkus:quarkus-arc'
     implementation 'io.quarkus:quarkus-hibernate-orm'
     implementation 'io.quarkus:quarkus-hibernate-validator'
     implementation 'io.quarkus:quarkus-jdbc-postgresql'
-    implementation "io.quarkus:quarkus-hibernate-orm-panache"
+    implementation 'io.quarkus:quarkus-hibernate-orm-panache'
     implementation 'io.quarkus:quarkus-flyway'
 
     // Kafka (SmallRye Reactive Messaging)
@@ -43,40 +42,20 @@ dependencies {
     // S3 storage API
     implementation 'io.quarkiverse.amazonservices:quarkus-amazon-s3'
 
-    // Security
-    implementation "org.springframework.security:spring-security-crypto:${springVersion}"
-    implementation("io.jsonwebtoken:jjwt:${jwtVersion}")
-
-    // Cache
-    implementation 'io.quarkus:quarkus-cache'
-
-    // Jackson + JavaTime
+    // Jackson
     implementation 'io.quarkus:quarkus-jackson'
-    implementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310'
 
     // MapStruct
     implementation "org.mapstruct:mapstruct:${mapstructVersion}"
     annotationProcessor "org.mapstruct:mapstruct-processor:${mapstructVersion}"
 
-    // Metrics & Health
-    implementation 'io.quarkus:quarkus-micrometer'
+    // Health
     implementation 'io.quarkus:quarkus-smallrye-health'
 
-    // Logging
-    implementation 'org.apache.logging.log4j:log4j-api:2.25.4'
-    implementation 'org.apache.logging.log4j:log4j-core:2.25.4'
-
-    // Common module (ваш общий DTO)
+    // Common module (общие DTO)
     implementation project(":common-dto")
 
     // Test
     testImplementation 'io.quarkus:quarkus-junit5'
     testImplementation 'io.rest-assured:rest-assured'
-}
-
-flyway {
-    url = 'jdbc:postgresql://localhost:5433/music'
-    user = 'postgres'
-    password = '1234'
-    locations = ['filesystem:src/main/resources/db/migration']
 }

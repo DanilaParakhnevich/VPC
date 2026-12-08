@@ -1,0 +1,79 @@
+package by.parakhnevich.media.kafka.consumer;
+
+import by.parakhnevich.common.dto.request.media.MediaRequest;
+import by.parakhnevich.common.dto.response.media.MediaResponse;
+import by.parakhnevich.media.service.MediaStorageService;
+import by.parakhnevich.media.service.exception.BadRequestException;
+import by.parakhnevich.media.utils.CustomObjectMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.reactive.messaging.Channel;
+import org.eclipse.microprofile.reactive.messaging.Emitter;
+import org.eclipse.microprofile.reactive.messaging.Incoming;
+import org.jboss.logging.Logger;
+
+/**
+ * Created by agallochum on 2026-12-08
+ */
+@ApplicationScoped
+public class MediaRequestConsumer {
+
+    private static final Logger LOGGER = Logger.getLogger(MediaRequestConsumer.class);
+
+    @Inject
+    @Channel("media-response")
+    Emitter<String> emitter;
+    @Inject
+    MediaStorageService storageService;
+    @Inject
+    CustomObjectMapper objectMapper;
+
+    @Incoming("media-request")
+    public void consume(String requestStr) {
+        MediaRequest request = null;
+        try {
+            request = objectMapper.readValue(requestStr, MediaRequest.class);
+
+            var urls = switch (request.operation()) {
+                case CREATE_UPLOAD -> storageService.createUploadUrls(request);
+                case CREATE_DOWNLOAD -> storageService.createDownloadUrls(request);
+                case DELETE -> {
+                    storageService.delete(request);
+                    yield java.util.List.<MediaResponse.MediaUrl>of();
+                }
+            };
+
+            LOGGER.infof("Sending response for request: %s", request.requestId());
+            emitter.send(objectMapper.writeValueAsString(MediaResponse.builder()
+                    .requestId(request.requestId())
+                    .urls(urls)
+                    .build()));
+        } catch (BadRequestException e) {
+            LOGGER.warn(e.getMessage());
+            sendError(MediaResponse.ResponseCode.BAD_REQUEST, request, e.getMessage());
+        } catch (JsonProcessingException e) {
+            LOGGER.error("Failed to parse media request", e);
+            sendError(MediaResponse.ResponseCode.BAD_REQUEST, request, e.getMessage());
+        } catch (Exception e) {
+            LOGGER.error("Unexpected error", e);
+            sendError(MediaResponse.ResponseCode.BAD_REQUEST, request, e.getMessage());
+        }
+    }
+
+    private void sendError(MediaResponse.ResponseCode code, MediaRequest request, String message) {
+        if (request == null) {
+            LOGGER.warnf("Cannot send error %s - request not parsed", code);
+            return;
+        }
+        try {
+            emitter.send(objectMapper.writeValueAsString(MediaResponse.builder()
+                    .requestId(request.requestId())
+                    .responseCode(code)
+                    .message(message)
+                    .build()));
+        } catch (JsonProcessingException e) {
+            LOGGER.error("Failed to serialize error response", e);
+        }
+    }
+}

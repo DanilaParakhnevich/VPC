@@ -15,13 +15,12 @@ import java.util.List;
 @Schema(description = "Partial update - only provided fields change")
 public class UpdateTrackRequestDto {
 
-    @Schema(description = "Track ID", example = "42", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Long id;
-
     @Schema(example = "Deliverance")
     private String title;
     @Schema(example = "trk-a3f8b2c1")
     private String trackPathId;
+    @Schema(description = "S3 object key of the subtitle file (VTT/LRC)", example = "music/42/8f1c.vtt")
+    private String subtitlePathId;
     @Schema(example = "825")
     private Integer duration;
     private List<Long> bandIds;

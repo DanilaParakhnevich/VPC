@@ -14,9 +14,6 @@ import java.time.LocalDate;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class UpdateMusicianRequestDto {
 
-    @Schema(description = "Musician ID", example = "42", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Long id;
-
     @Schema(example = "Ivan Ivanov")
     private String name;
     @Schema(example = "mus-a3f8b2c1")

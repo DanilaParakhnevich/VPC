@@ -13,10 +13,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.AllArgsConstructor;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,24 +23,32 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 
 /**
  * Created by agallochum on 2026-05-12
  */
 @Tag(name = "Auth", description = "Registration and authentication operations")
-@RequestMapping("/api/auth")
 @RestController
+@RequestMapping("/api/auth")
 public class AuthController {
 
-    private static final Logger LOGGER = LogManager.getLogger(AuthController.class);
-    @Autowired
-    private UserRequestProducer userRequestProducer;
-    @Autowired
-    private UserMapper userMapper;
+    private static final Logger LOGGER = LoggerFactory.getLogger(AuthController.class);
+
+    private final UserRequestProducer userRequestProducer;
+    private final UserMapper userMapper;
+
     @Value("${kafka.timeout:6}")
-    private long brokerTimeout = 6;
+    private long brokerTimeout;
+
+    public AuthController(UserRequestProducer userRequestProducer, UserMapper userMapper) {
+        this.userRequestProducer = userRequestProducer;
+        this.userMapper = userMapper;
+    }
 
     @Operation(
             summary = "Register user",
@@ -58,26 +64,11 @@ public class AuthController {
             @ApiResponse(responseCode = "500", description = "Internal error", content = @Content)
     })
     @PostMapping("/register")
-    public ResponseEntity<SignUpResponseDto> register(@RequestBody SignUpRequestDto signUpRequest) {
-        try {
-            var response = userRequestProducer
-                    .register(signUpRequest.getEmail(),
-                            signUpRequest.getUsername(),
-                            signUpRequest.getPassword())
-                    .get(brokerTimeout, TimeUnit.SECONDS);
-
-            if (response instanceof UserResponse.Single s && s.isSuccess()) {
-                return ResponseEntity.ok(userMapper.toSignUpResponse(s));
-            }
-
-            return ResponseEntity.status(response.responseCode().getCode()).build();
-        } catch (TimeoutException e) {
-            LOGGER.error("Timeout for register", e);
-            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
-        } catch (Exception e) {
-            LOGGER.error(e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
-        }
+    public ResponseEntity<SignUpResponseDto> register(@RequestBody SignUpRequestDto request) {
+        return send("register",
+                () -> userRequestProducer.register(
+                        request.getEmail(), request.getUsername(), request.getPassword()),
+                userMapper::toSignUpResponse);
     }
 
     @Operation(
@@ -93,22 +84,26 @@ public class AuthController {
             @ApiResponse(responseCode = "500", description = "Internal error", content = @Content)
     })
     @PostMapping("/login")
-    public ResponseEntity<AuthResponseDto> login(@RequestBody LoginRequestDto loginRequest) {
+    public ResponseEntity<AuthResponseDto> login(@RequestBody LoginRequestDto request) {
+        return send("login",
+                () -> userRequestProducer.authenticate(request.getUsername(), request.getPassword()),
+                userMapper::toAuthResponse);
+    }
+
+    private <R> ResponseEntity<R> send(String operation,
+                                       Callable<CompletableFuture<UserResponse>> action,
+                                       Function<UserResponse.Single, R> mapper) {
         try {
-            var response = userRequestProducer
-                    .authenticate(loginRequest.getUsername(), loginRequest.getPassword())
-                    .get(brokerTimeout, TimeUnit.SECONDS);
-
-            if (response instanceof UserResponse.Single s && s.isSuccess()) {
-                return ResponseEntity.ok(userMapper.toAuthResponse(s));
+            var response = action.call().get(brokerTimeout, TimeUnit.SECONDS);
+            if (response instanceof UserResponse.Single single && single.isSuccess()) {
+                return ResponseEntity.ok(mapper.apply(single));
             }
-
             return ResponseEntity.status(response.responseCode().getCode()).build();
         } catch (TimeoutException e) {
-            LOGGER.error("Timeout for login", e);
+            LOGGER.error("Timeout for {}", operation, e);
             return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
         } catch (Exception e) {
-            LOGGER.error(e.getMessage(), e);
+            LOGGER.error("Error for {}", operation, e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }

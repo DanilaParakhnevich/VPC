@@ -13,29 +13,21 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /**
  * Created by agallochum on 2026-09-25
  */
 @Tag(name = "Genres", description = "Genre management operations")
-@RequestMapping("/api/genres")
 @RestController
+@RequestMapping("/api/genres")
 public class GenreController extends BaseMusicController {
 
-    private final ObjectMapper objectMapper;
-    @Value("${kafka.timeout:6}")
-    private long brokerTimeout = 6;
-
     public GenreController(MusicRequestProducer producer, ObjectMapper objectMapper) {
-        super(producer);
-        this.objectMapper = objectMapper;
+        super(producer, objectMapper);
     }
 
     @Operation(summary = "Create genre")
@@ -48,30 +40,18 @@ public class GenreController extends BaseMusicController {
     })
     @PostMapping
     public ResponseEntity<? extends MusicResponse> create(@RequestBody CreateGenreRequestDto dto) {
-        try {
-            var req = GenreRequest.Create.builder()
-                    .title(dto.getTitle())
-                    .description(dto.getDescription())
-                    .build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("createGenre", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = GenreRequest.Create.builder()
+                .title(dto.getTitle())
+                .description(dto.getDescription())
+                .build();
+        return execute("createGenre", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Get genre by ID")
     @GetMapping("/{id}")
     public ResponseEntity<? extends MusicResponse> getById(@PathVariable Long id) {
-        try {
-            var req = GenreRequest.GetById.builder().id(id).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("getGenre(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = GenreRequest.GetById.builder().id(id).build();
+        return execute("getGenre(" + id + ")", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Get genres page")
@@ -80,45 +60,27 @@ public class GenreController extends BaseMusicController {
             @Parameter(example = "0") @RequestParam(defaultValue = "0") int page,
             @Parameter(example = "20") @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String titleLike) {
-        try {
-            var req = GenreRequest.GetAll.builder()
-                    .page(page).size(size).titleLike(titleLike)
-                    .build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("getAllGenres", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = GenreRequest.GetAll.builder()
+                .page(page).size(size).titleLike(titleLike)
+                .build();
+        return execute("getAllGenres", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Update genre (partial)")
     @PutMapping("/{id}")
+    @SuppressWarnings("unchecked")
     public ResponseEntity<? extends MusicResponse> update(
             @PathVariable Long id,
             @RequestBody UpdateGenreRequestDto dto) {
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> updates = objectMapper.convertValue(dto, Map.class);
-            var req = GenreRequest.Update.builder().id(id).updates(updates).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("updateGenre(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        Map<String, Object> updates = objectMapper.convertValue(dto, Map.class);
+        var req = GenreRequest.Update.builder().id(id).updates(updates).build();
+        return execute("updateGenre(" + id + ")", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Delete genre")
     @DeleteMapping("/{id}")
     public ResponseEntity<? extends MusicResponse> delete(@PathVariable Long id) {
-        try {
-            var req = GenreRequest.Delete.builder().id(id).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("deleteGenre(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = GenreRequest.Delete.builder().id(id).build();
+        return execute("deleteGenre(" + id + ")", () -> producer.sendAndReceive(req));
     }
 }

@@ -44,12 +44,16 @@ public class MusicianService {
     }
 
     public MusicResponse.Page getAll(MusicianRequest.GetAll req) {
-        var jpql = new StringBuilder("1=1");
+        var jpql = new StringBuilder("select m from Musician m where 1=1");
         Map<String, Object> params = new HashMap<>();
 
         if (req.nameLike() != null && !req.nameLike().isBlank()) {
-            jpql.append(" and lower(name) like :titleLike");
-            params.put("titleLike", "%" + req.nameLike().toLowerCase() + "%");
+            jpql.append(" and lower(m.name) like :nameLike");
+            params.put("nameLike", "%" + req.nameLike().toLowerCase() + "%");
+        }
+        if (req.bandId() != null) {
+            jpql.append(" and exists (select 1 from m.bands b where b.id = :bandId)");
+            params.put("bandId", req.bandId());
         }
 
         var query = musicianRepository.find(jpql.toString(), params);
@@ -88,7 +92,7 @@ public class MusicianService {
         if (!removed) throw new NotFoundException("Musician " + req.id() + " not found");
         return MusicResponse.Deleted.builder()
                 .requestId(req.requestId())
-                .entity("MUSICIAN")
+                .deletedEntity("MUSICIAN")
                 .id(req.id())
                 .build();
     }

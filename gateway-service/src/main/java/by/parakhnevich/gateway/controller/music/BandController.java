@@ -13,32 +13,21 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /**
  * Created by agallochum on 2026-09-25
  */
 @Tag(name = "Bands", description = "Band management operations")
-@RequestMapping("/api/bands")
 @RestController
+@RequestMapping("/api/bands")
 public class BandController extends BaseMusicController {
 
-    private static final Logger LOGGER = LogManager.getLogger(BandController.class);
-    private final ObjectMapper objectMapper;
-    @Value("${kafka.timeout:6}")
-    private long brokerTimeout = 6;
-
     public BandController(MusicRequestProducer producer, ObjectMapper objectMapper) {
-        super(producer);
-        this.objectMapper = objectMapper;
+        super(producer, objectMapper);
     }
 
     @Operation(summary = "Create band")
@@ -51,32 +40,22 @@ public class BandController extends BaseMusicController {
     })
     @PostMapping
     public ResponseEntity<? extends MusicResponse> create(@RequestBody CreateBandRequestDto dto) {
-        try {
-            var req = BandRequest.Create.builder()
-                    .name(dto.getName())
-                    .description(dto.getDescription())
-                    .geo(dto.getGeo())
-                    .imageUrl(dto.getImageUrl())
-                    .build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("createBand", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = BandRequest.Create.builder()
+                .name(dto.getName())
+                .description(dto.getDescription())
+                .geo(dto.getGeo())
+                .imageUrl(dto.getImageUrl())
+                .musicianIds(dto.getMusicianIds())
+                .genreIds(dto.getGenreIds())
+                .build();
+        return execute("createBand", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Get band by ID")
     @GetMapping("/{id}")
     public ResponseEntity<? extends MusicResponse> getById(@PathVariable Long id) {
-        try {
-            var req = BandRequest.GetById.builder().id(id).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("getBand(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = BandRequest.GetById.builder().id(id).build();
+        return execute("getBand(" + id + ")", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Get bands page")
@@ -86,44 +65,26 @@ public class BandController extends BaseMusicController {
             @Parameter(example = "20") @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String nameLike,
             @RequestParam(required = false) String geo) {
-        try {
-            var req = BandRequest.GetAll.builder()
-                    .page(page).size(size).nameLike(nameLike).geo(geo).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("getAllBands", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = BandRequest.GetAll.builder()
+                .page(page).size(size).nameLike(nameLike).geo(geo).build();
+        return execute("getAllBands", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Update band (partial)")
     @PutMapping("/{id}")
+    @SuppressWarnings("unchecked")
     public ResponseEntity<? extends MusicResponse> update(
             @PathVariable Long id,
             @RequestBody UpdateBandRequestDto dto) {
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> updates = objectMapper.convertValue(dto, Map.class);
-            var req = BandRequest.Update.builder().id(id).updates(updates).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("updateBand(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        Map<String, Object> updates = objectMapper.convertValue(dto, Map.class);
+        var req = BandRequest.Update.builder().id(id).updates(updates).build();
+        return execute("updateBand(" + id + ")", () -> producer.sendAndReceive(req));
     }
 
     @Operation(summary = "Delete band")
     @DeleteMapping("/{id}")
     public ResponseEntity<? extends MusicResponse> delete(@PathVariable Long id) {
-        try {
-            var req = BandRequest.Delete.builder().id(id).build();
-            return toResponse(producer.sendAndReceive(req).get(brokerTimeout, TimeUnit.SECONDS));
-        } catch (TimeoutException e) {
-            return timeout("deleteBand(" + id + ")", e);
-        } catch (Exception e) {
-            return internal(e);
-        }
+        var req = BandRequest.Delete.builder().id(id).build();
+        return execute("deleteBand(" + id + ")", () -> producer.sendAndReceive(req));
     }
 }

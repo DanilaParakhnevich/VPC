@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "media",
+      "credentials": [
+        {
+          "accessKey": "any",
+          "secretKey": "any"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

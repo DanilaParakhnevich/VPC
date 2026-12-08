@@ -1,29 +1,37 @@
 package by.parakhnevich.common.dto.request.media;
 
-import lombok.*;
+import lombok.Builder;
+import lombok.With;
+
+import java.util.UUID;
 
 /**
  * Created by agallochum on 2026-09-22
  */
-@ToString
-@Getter
-@Setter
 @Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class MediaRequest {
-    private String userId;
-    private OperationType operationType;
-    private MediaType kind;
-    private String fileName;
-
-    public enum OperationType {
-        GET_UPLOAD_URL,
-        GET_DOWNLOAD_URL
+@With
+public record MediaRequest(
+        String requestId,
+        Operation operation,
+        MediaKind kind,
+        String objectId,
+        String contentType,
+        String audioKey,
+        String subtitleKey
+) {
+    public MediaRequest {
+        if (requestId == null) requestId = UUID.randomUUID().toString();
     }
 
-    public enum MediaType {
+    public enum Operation {
+        CREATE_UPLOAD,
+        CREATE_DOWNLOAD,
+        DELETE
+    }
+
+    public enum MediaKind {
         MUSIC,
-        LYRICS
+        VIDEO,
+        PHOTO
     }
 }

@@ -15,10 +15,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
-import jakarta.ws.rs.BadRequestException;
 import lombok.RequiredArgsConstructor;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.jboss.logging.Logger;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
@@ -34,7 +32,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class UserRequestConsumer {
 
-    private static final Logger LOGGER = LogManager.getLogger(UserRequestConsumer.class);
+    private static final Logger LOGGER = Logger.getLogger(UserRequestConsumer.class);
 
     @Inject
     @Channel("users-response")
@@ -66,7 +64,7 @@ public class UserRequestConsumer {
                 case UserRequest.Update u -> update(u);
             };
 
-            LOGGER.info("Sending response for request: {}", userRequest.requestId());
+            LOGGER.infof("Sending response for request: %s", userRequest.requestId());
             emitter.send(objectMapper.writeValueAsString(response));
         } catch (UserAlreadyExistsException e) {
             LOGGER.error(e.getMessage(), e);
@@ -221,7 +219,7 @@ public class UserRequestConsumer {
         }
 
         if (!updates.isEmpty()) {
-            throw new BadRequestException();
+            throw new IllegalArgumentException("Unknown fields: " + updates.keySet());
         }
 
         userRepository.getEntityManager().flush();
@@ -231,7 +229,7 @@ public class UserRequestConsumer {
 
     private void sendError(UserResponse.ResponseCode responseCode, UserRequest request) {
         if (request == null) {
-            LOGGER.warn("Cannot send error {} - request not parsed", responseCode);
+            LOGGER.warnf("Cannot send error %s - request not parsed", responseCode);
             return;
         }
         try {

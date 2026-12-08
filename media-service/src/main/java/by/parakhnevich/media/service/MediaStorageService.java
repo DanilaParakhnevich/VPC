@@ -1,0 +1,190 @@
+package by.parakhnevich.media.service;
+
+import by.parakhnevich.common.dto.request.media.MediaRequest;
+import by.parakhnevich.common.dto.response.media.MediaResponse;
+import by.parakhnevich.common.dto.response.media.MediaResponse.MediaUrlType;
+import by.parakhnevich.media.service.exception.BadRequestException;
+import io.quarkus.runtime.StartupEvent;
+import jakarta.annotation.PostConstruct;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.jboss.logging.Logger;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
+
+import java.net.URI;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Created by agallochum on 2026-12-08
+ */
+@ApplicationScoped
+public class MediaStorageService {
+
+    private static final Logger LOGGER = Logger.getLogger(MediaStorageService.class);
+
+    private static final Map<String, String> EXTENSIONS = Map.ofEntries(
+            Map.entry("audio/mpeg", "mp3"),
+            Map.entry("audio/mp4", "m4a"),
+            Map.entry("audio/flac", "flac"),
+            Map.entry("audio/x-flac", "flac"),
+            Map.entry("audio/wav", "wav"),
+            Map.entry("audio/ogg", "ogg"),
+            Map.entry("video/mp4", "mp4"),
+            Map.entry("video/webm", "webm"),
+            Map.entry("image/jpeg", "jpg"),
+            Map.entry("image/png", "png"),
+            Map.entry("image/webp", "webp")
+    );
+
+    @Inject
+    S3Client s3Client;
+
+    @ConfigProperty(name = "media.s3.bucket", defaultValue = "media")
+    String bucket;
+    @ConfigProperty(name = "media.s3.presign-ttl-minutes", defaultValue = "30")
+    long ttlMinutes;
+    @ConfigProperty(name = "media.s3.public-endpoint", defaultValue = "http://localhost:8333")
+    String publicEndpoint;
+    @ConfigProperty(name = "media.s3.region", defaultValue = "us-east-1")
+    String region;
+    @ConfigProperty(name = "media.s3.access-key", defaultValue = "any")
+    String accessKey;
+    @ConfigProperty(name = "media.s3.secret-key", defaultValue = "any")
+    String secretKey;
+
+    private S3Presigner presigner;
+
+    @PostConstruct
+    void initPresigner() {
+        // presigned URLs are consumed outside the Docker network, so they are signed
+        // against the public endpoint rather than the internal one used by S3Client
+        presigner = S3Presigner.builder()
+                .region(Region.of(region))
+                .endpointOverride(URI.create(publicEndpoint))
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(accessKey, secretKey)))
+                .serviceConfiguration(S3Configuration.builder()
+                        .pathStyleAccessEnabled(true)
+                        .build())
+                .build();
+    }
+
+    void ensureBucket(@Observes StartupEvent event) {
+        try {
+            s3Client.headBucket(r -> r.bucket(bucket));
+        } catch (NoSuchBucketException e) {
+            s3Client.createBucket(r -> r.bucket(bucket));
+            LOGGER.infof("S3 bucket '%s' created", bucket);
+        }
+    }
+
+    public List<MediaResponse.MediaUrl> createUploadUrls(MediaRequest request) {
+        var prefix = prefix(request);
+        var contentType = request.contentType() == null || request.contentType().isBlank()
+                ? "application/octet-stream"
+                : request.contentType();
+
+        return switch (request.kind()) {
+            case MUSIC -> List.of(
+                    presignPut(prefix + UUID.randomUUID() + "." + extension(contentType), contentType, MediaUrlType.AUDIO),
+                    // subtitles are mandatory for music (lyrics in VTT/LRC)
+                    presignPut(prefix + UUID.randomUUID() + ".vtt", "text/vtt", MediaUrlType.SUBTITLE)
+            );
+            case VIDEO -> List.of(
+                    presignPut(prefix + UUID.randomUUID() + "." + extension(contentType), contentType, MediaUrlType.VIDEO)
+            );
+            case PHOTO -> List.of(
+                    presignPut(prefix + UUID.randomUUID() + "." + extension(contentType), contentType, MediaUrlType.PHOTO)
+            );
+        };
+    }
+
+    public List<MediaResponse.MediaUrl> createDownloadUrls(MediaRequest request) {
+        if (request.audioKey() == null || request.audioKey().isBlank()) {
+            throw new BadRequestException("audioKey is required");
+        }
+
+        List<MediaResponse.MediaUrl> urls = new ArrayList<>();
+        urls.add(presignGet(request.audioKey(), MediaUrlType.AUDIO));
+        if (request.subtitleKey() != null && !request.subtitleKey().isBlank()) {
+            urls.add(presignGet(request.subtitleKey(), MediaUrlType.SUBTITLE));
+        }
+        return urls;
+    }
+
+    public void delete(MediaRequest request) {
+        for (var key : new String[]{request.audioKey(), request.subtitleKey()}) {
+            if (key != null && !key.isBlank()) {
+                s3Client.deleteObject(r -> r.bucket(bucket).key(key));
+            }
+        }
+    }
+
+    private MediaResponse.MediaUrl presignPut(String key, String contentType, MediaUrlType type) {
+        var objectRequest = PutObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .contentType(contentType)
+                .build();
+        var presigned = presigner.presignPutObject(PutObjectPresignRequest.builder()
+                .signatureDuration(ttl())
+                .putObjectRequest(objectRequest)
+                .build());
+        return toUrl(key, presigned.url().toString(), type);
+    }
+
+    private MediaResponse.MediaUrl presignGet(String key, MediaUrlType type) {
+        var objectRequest = GetObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .build();
+        var presigned = presigner.presignGetObject(GetObjectPresignRequest.builder()
+                .signatureDuration(ttl())
+                .getObjectRequest(objectRequest)
+                .build());
+        return toUrl(key, presigned.url().toString(), type);
+    }
+
+    private MediaResponse.MediaUrl toUrl(String key, String url, MediaUrlType type) {
+        return MediaResponse.MediaUrl.builder()
+                .key(key)
+                .url(url)
+                .type(type)
+                .expiresIn(Duration.ofMinutes(ttlMinutes).toSeconds())
+                .build();
+    }
+
+    private String prefix(MediaRequest request) {
+        if (request.kind() == null) {
+            throw new BadRequestException("kind is required");
+        }
+        if (request.objectId() == null || request.objectId().isBlank()) {
+            throw new BadRequestException("objectId is required");
+        }
+        return request.kind().name().toLowerCase() + "/" + request.objectId() + "/";
+    }
+
+    private String extension(String contentType) {
+        return EXTENSIONS.getOrDefault(contentType.split(";")[0].trim().toLowerCase(), "bin");
+    }
+
+    private Duration ttl() {
+        return Duration.ofMinutes(ttlMinutes);
+    }
+}

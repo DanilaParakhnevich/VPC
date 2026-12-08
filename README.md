@@ -1,0 +1,73 @@
+# VPC
+
+Backend for a music, video streaming platform: users with JWT auth, a catalog of bands / musicians / genres / albums / tracks, audio uploads with subtitles to S3, and streaming via presigned URLs.
+
+## Why it exists
+
+- **One entry point.** The frontend talks only to `gateway-service` over HTTP/JSON. Everything behind it is an implementation detail.
+- **Files never flow through services.** The browser uploads and reads audio directly from S3 (SeaweedFS) via presigned URLs — the gateway only signs links, it never proxies megabytes.
+- **Services are decoupled.** The gateway talks to them over Kafka (request/reply); services know nothing about each other and scale independently.
+- **Streaming with seek.** Presigned GET + native HTTP Range support in S3: seeking works without any proxying.
+- **Ready for video and photo.** The media layer is typed by kind (`MUSIC` / `VIDEO` / `PHOTO`); for music, subtitles are mandatory and issued as a pair with the audio.
+
+## Architecture
+
+```
+React ──HTTP──▶ gateway-service (Spring Boot, JWT)
+                     │  Kafka: users-*, music-*, media-*
+        ┌────────────┼─────────────┐
+        ▼            ▼             ▼
+  user-service  music-service  media-service     (Quarkus)
+        │            │             │
+    users-db      music-db     SeaweedFS (S3) ◀── browser: PUT/GET via presigned URLs
+```
+
+## Stack
+
+| Layer | What |
+|-------|------|
+| Gateway | Spring Boot 4, Spring Security + JJWT, Spring Kafka, springdoc |
+| Services | Quarkus 3, Hibernate Panache, Flyway, SmallRye Reactive Messaging, SmallRye Health |
+| Infra | Kafka (KRaft), PostgreSQL 16, SeaweedFS (S3), Docker Compose |
+| Build | Java 21, Gradle 8.14 (multi-module), MapStruct, Lombok |
+
+## Modules
+
+| Module | Port | Responsibility |
+|--------|------|----------------|
+| `gateway-service` | 8080 | The only public API: auth, users, music, S3 link issuance |
+| `user-service` | 8082 | Registration, login, profiles, JWT |
+| `music-service` | 8083 | Catalog: bands, musicians, genres, collections, tracks |
+| `media-service` | 8084 | S3 presigned upload/download, no database of its own |
+| `common-dto` | — | Shared request/response DTOs for Kafka and REST |
+
+## Running
+
+```bash
+docker compose up --build
+```
+
+- API: `http://localhost:8080` (Swagger — `http://localhost:8080/swagger-ui/index.html`)
+- S3 (SeaweedFS): `http://localhost:8333`, Filer UI — `http://localhost:8888`
+- Every port, password and S3 credential lives in `.env`
+
+There are no seeded users — create the first account via `POST /api/auth/register`.
+
+## What works today
+
+- Registration/login with JWT (60 days), profile, partial updates
+- CRUD across the whole music hierarchy with pagination and filters
+- Band membership and genres: attach `musicianIds` / `genreIds` on create and update
+- Track upload: create → get presigned URLs → push audio + WebVTT subtitles straight to S3 → attach the keys
+- Streaming: signed URLs for audio and subtitles, seek via Range
+- Track deletion also removes its audio and subtitles from S3
+- Health checks on every service, OpenAPI on the gateway
+
+## Not there yet
+
+- Image uploads (covers, avatars) — external URLs only
+- Server-side role enforcement and protection against editing someone else's profile
+
+## Docs
+
+- [FRONTEND_API.md](./FRONTEND_API.md) — every endpoint, payload shape, upload and streaming flow for the frontend

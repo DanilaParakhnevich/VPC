@@ -3,14 +3,15 @@ package by.parakhnevich.music.kafka.consumer;
 import by.parakhnevich.common.dto.request.music.*;
 import by.parakhnevich.common.dto.response.music.MusicResponse;
 import by.parakhnevich.music.service.*;
+import by.parakhnevich.music.service.exception.AlreadyExistsException;
+import by.parakhnevich.music.service.exception.BadRequestException;
+import by.parakhnevich.music.service.exception.NotFoundException;
 import by.parakhnevich.music.utils.CustomObjectMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
-import lombok.RequiredArgsConstructor;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.jboss.logging.Logger;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
@@ -19,13 +20,12 @@ import org.eclipse.microprofile.reactive.messaging.Incoming;
  * Created by agallochum on 2026-05-18
  */
 @ApplicationScoped
-@RequiredArgsConstructor
 public class MusicRequestConsumer {
 
-    private static final Logger LOGGER = LogManager.getLogger(MusicRequestConsumer.class);
+    private static final Logger LOGGER = Logger.getLogger(MusicRequestConsumer.class);
 
     @Inject
-    @Channel("users-response")
+    @Channel("music-response")
     Emitter<String> emitter;
     @Inject
     BandService bandService;
@@ -40,14 +40,14 @@ public class MusicRequestConsumer {
     @Inject
     CustomObjectMapper objectMapper;
 
-    @Incoming("users-request")
+    @Incoming("music-request")
     @Transactional
-    public void consume(String userRequestStr) {
-        MusicRequest musicRequest = null;
+    public void consume(String requestStr) {
+        MusicRequest request = null;
         try {
-            musicRequest = objectMapper.readValue(userRequestStr, MusicRequest.class);
+            request = objectMapper.readValue(requestStr, MusicRequest.class);
 
-            MusicResponse response = switch (musicRequest) {
+            MusicResponse response = switch (request) {
                 case BandRequest b -> switch (b) {
                     case BandRequest.Create create -> bandService.create(create);
                     case BandRequest.Delete delete -> bandService.delete(delete);
@@ -85,20 +85,29 @@ public class MusicRequestConsumer {
                 };
             };
 
-            LOGGER.info("Sending response for request: {}", musicRequest.requestId());
+            LOGGER.infof("Sending response for request: %s", request.requestId());
             emitter.send(objectMapper.writeValueAsString(response));
+        } catch (AlreadyExistsException e) {
+            LOGGER.warn(e.getMessage());
+            sendError(MusicResponse.ResponseCode.ALREADY_EXISTS, request);
+        } catch (NotFoundException e) {
+            LOGGER.warn(e.getMessage());
+            sendError(MusicResponse.ResponseCode.NOT_FOUND, request);
+        } catch (BadRequestException e) {
+            LOGGER.warn(e.getMessage());
+            sendError(MusicResponse.ResponseCode.BAD_REQUEST, request);
         } catch (JsonProcessingException e) {
             LOGGER.error("Failed to parse music request", e);
-            sendError(MusicResponse.ResponseCode.BAD_REQUEST, musicRequest);
+            sendError(MusicResponse.ResponseCode.BAD_REQUEST, request);
         } catch (Exception e) {
             LOGGER.error("Unexpected error", e);
-            sendError(MusicResponse.ResponseCode.BAD_REQUEST, musicRequest);
+            sendError(MusicResponse.ResponseCode.BAD_REQUEST, request);
         }
     }
 
     private void sendError(MusicResponse.ResponseCode responseCode, MusicRequest request) {
         if (request == null) {
-            LOGGER.warn("Cannot send error {} - request not parsed", responseCode);
+            LOGGER.warnf("Cannot send error %s - request not parsed", responseCode);
             return;
         }
         try {

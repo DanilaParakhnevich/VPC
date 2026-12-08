@@ -45,6 +45,8 @@ public sealed interface GenreRequest extends MusicRequest permits
     ) implements GenreRequest {
         public GetAll {
             if (requestId == null) requestId = UUID.randomUUID().toString();
+            if (page == null) page = 0;
+            if (size == null || size <= 0) size = 20;
         }
     }
 
