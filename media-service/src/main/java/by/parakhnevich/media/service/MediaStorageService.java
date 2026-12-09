@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -62,12 +63,13 @@ public class MediaStorageService {
     long ttlMinutes;
     @ConfigProperty(name = "media.s3.public-endpoint", defaultValue = "http://localhost:8333")
     String publicEndpoint;
-    @ConfigProperty(name = "media.s3.public-endpoint.audio", defaultValue = "")
-    String audioPublicEndpoint;
-    @ConfigProperty(name = "media.s3.public-endpoint.video", defaultValue = "")
-    String videoPublicEndpoint;
-    @ConfigProperty(name = "media.s3.public-endpoint.image", defaultValue = "")
-    String imagePublicEndpoint;
+    // Quarkus treats an empty config value as absent, so overrides are Optional.
+    @ConfigProperty(name = "media.s3.public-endpoint.audio")
+    Optional<String> audioPublicEndpoint;
+    @ConfigProperty(name = "media.s3.public-endpoint.video")
+    Optional<String> videoPublicEndpoint;
+    @ConfigProperty(name = "media.s3.public-endpoint.image")
+    Optional<String> imagePublicEndpoint;
     @ConfigProperty(name = "media.s3.region", defaultValue = "us-east-1")
     String region;
     @ConfigProperty(name = "media.s3.access-key", defaultValue = "any")
@@ -121,8 +123,8 @@ public class MediaStorageService {
                 .build());
     }
 
-    private static String orDefault(String value, String fallback) {
-        return value == null || value.isBlank() ? fallback : value;
+    private static String orDefault(Optional<String> value, String fallback) {
+        return value.filter(v -> !v.isBlank()).orElse(fallback);
     }
 
     void ensureBucket(@Observes StartupEvent event) {
