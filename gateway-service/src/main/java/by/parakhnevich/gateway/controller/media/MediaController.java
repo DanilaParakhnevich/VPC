@@ -37,6 +37,10 @@ public class MediaController {
     @Value("${kafka.timeout:6}")
     private long brokerTimeout = 6;
 
+    /** Longer budget for ImageIO/ffmpeg processing in media-service. */
+    @Value("${kafka.media-timeout:45}")
+    private long mediaTimeout = 45;
+
     public MediaController(MediaRequestProducer mediaProducer, CurrentUserProvider currentUser) {
         this.mediaProducer = mediaProducer;
         this.currentUser = currentUser;
@@ -89,7 +93,54 @@ public class MediaController {
         }
     }
 
+    @Operation(summary = "Build a JPEG thumbnail (max 640px wide) from an uploaded image",
+            description = "Stores the thumbnail as a public object and returns its permanent publicUrl")
+    @PostMapping("/thumbnails")
+    public ResponseEntity<?> thumbnail(@RequestParam String key) {
+        return processed("thumbnail", key, true);
+    }
+
+    @Operation(summary = "Extract a JPEG poster frame from an uploaded video",
+            description = "Uses ffmpeg, stores the poster as a public object and returns its permanent publicUrl")
+    @PostMapping("/posters")
+    public ResponseEntity<?> poster(@RequestParam String key) {
+        return processed("poster", key, false);
+    }
+
+    private ResponseEntity<?> processed(String operation, String key, boolean image) {
+        if (key == null || key.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "key is required"));
+        }
+        try {
+            var media = (image ? mediaProducer.processImage(key) : mediaProducer.processVideo(key))
+                    .get(mediaTimeout, TimeUnit.SECONDS);
+            if (!media.isSuccess()) {
+                return ResponseEntity.status(media.responseCode().getCode()).body(media);
+            }
+            var processed = media.urls().stream()
+                    .filter(url -> url.type() == MediaResponse.MediaUrlType.PHOTO)
+                    .findFirst()
+                    .orElse(null);
+            if (processed == null) {
+                LOGGER.error("media-service returned no URL for {}", operation);
+                return ResponseEntity.internalServerError()
+                        .body(Map.of("message", "media-service returned no " + operation));
+            }
+            return ResponseEntity.ok(new ProcessedImage(processed.key(), processed.url(),
+                    processed.publicUrl(), processed.expiresIn()));
+        } catch (TimeoutException e) {
+            LOGGER.error("Timeout for {}", operation, e);
+            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
+        } catch (Exception e) {
+            LOGGER.error("Error for {}", operation, e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
     public record PhotoUploadUrl(String key, String uploadUrl, String publicUrl,
                                  String contentType, long expiresIn) {
+    }
+
+    public record ProcessedImage(String key, String url, String publicUrl, long expiresIn) {
     }
 }

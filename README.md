@@ -1,6 +1,6 @@
 # VPC
 
-Backend for a music, video streaming platform: users with JWT auth, a catalog of bands / musicians / genres / albums / tracks, audio uploads with subtitles to S3, and streaming via presigned URLs.
+Backend for a music, video and photo platform: users with JWT auth, a music catalog (bands / musicians / genres / collections / tracks / playlists), a video catalog (movies, series, seasons, episodes, voiceovers) with 1–10 ratings, user photo albums, uploads with WebVTT subtitles to S3, streaming via presigned URLs, server-side thumbnail/poster generation, and optional speech-to-text for lyrics.
 
 ## Why it exists
 
@@ -8,18 +8,23 @@ Backend for a music, video streaming platform: users with JWT auth, a catalog of
 - **Files never flow through services.** The browser uploads and reads audio directly from S3 (SeaweedFS) via presigned URLs — the gateway only signs links, it never proxies megabytes.
 - **Services are decoupled.** The gateway talks to them over Kafka (request/reply); services know nothing about each other and scale independently.
 - **Streaming with seek.** Presigned GET + native HTTP Range support in S3: seeking works without any proxying.
-- **Ready for video and photo.** The media layer is typed by kind (`MUSIC` / `VIDEO` / `PHOTO`); audio and video can be uploaded with or without WebVTT subtitles. Replacing a track's file through `PUT /api/tracks/{id}/media` cleans up the old S3 objects.
+- **Shared media layer.** The media service is typed by kind (`MUSIC` / `VIDEO` / `PHOTO`); audio and video uploads can carry WebVTT subtitles. It also runs the processing jobs: JPEG thumbnails from images (`PROCESS_IMAGE`) and poster frames from video via ffmpeg (`PROCESS_VIDEO`). Replacing track/video/photo media cleans up the old S3 objects.
+- **Ratings stay cheap.** Movies and episodes keep a denormalized `averageRating` / `ratingCount`; one partial unique index per user and target makes re-rating an upsert.
+- **ASR is separate and optional.** Speech-to-text (faster-whisper on CPU) runs as its own service behind async job endpoints, so a slow transcription never holds a gateway thread; the bulk uploader uses it only for tracks without lyrics found in sidecar files, tags or LRCLIB.
 
 ## Architecture
 
 ```
 React ──HTTP──▶ gateway-service (Spring Boot, JWT)
-                     │  Kafka: users-*, music-*, media-*
-        ┌────────────┼─────────────┐
-        ▼            ▼             ▼
-  user-service  music-service  media-service     (Quarkus)
-        │            │             │
-    users-db      music-db     SeaweedFS (S3) ◀── browser: PUT/GET via presigned URLs
+                     │  Kafka: user-*, music-*, video-*, photo-*, media-*
+        ┌────────────┼──────────────┬──────────────┬──────────────┐
+        ▼            ▼              ▼              ▼              ▼
+  user-service  music-service  video-service  photo-service  media-service   (Quarkus)
+        │            │              │              │              │
+    users-db      music-db       video-db       photo-db     SeaweedFS (S3)
+                                                          ◀── browser: PUT/GET via presigned URLs
+
+gateway-service ──HTTP (multipart)──▶ asr-service (FastAPI, faster-whisper)
 ```
 
 ## Stack
@@ -28,6 +33,7 @@ React ──HTTP──▶ gateway-service (Spring Boot, JWT)
 |-------|------|
 | Gateway | Spring Boot 4, Spring Security + JJWT, Spring Kafka, springdoc |
 | Services | Quarkus 3, Hibernate Panache, Flyway, SmallRye Reactive Messaging, SmallRye Health |
+| ASR | Python 3.12, FastAPI, faster-whisper / CTranslate2 (CPU int8) |
 | Infra | Kafka (KRaft), PostgreSQL 16, SeaweedFS (S3), Docker Compose |
 | Build | Java 21, Gradle 8.14 (multi-module), MapStruct, Lombok |
 
@@ -35,10 +41,13 @@ React ──HTTP──▶ gateway-service (Spring Boot, JWT)
 
 | Module | Port | Responsibility |
 |--------|------|----------------|
-| `gateway-service` | 8080 | The only public API: auth, users, music, S3 link issuance |
+| `gateway-service` | 8080 | The only public API: auth, users, music, video, photo, S3 link issuance, ASR proxy |
 | `user-service` | 8082 | Registration, login, profiles, JWT, cross-device playback state |
 | `music-service` | 8083 | Catalog: bands, musicians, genres, collections, tracks, playlists |
-| `media-service` | 8084 | S3 presigned upload/download, no database of its own |
+| `media-service` | 8084 | S3 presigned upload/download, probing, image/video processing; no database of its own |
+| `video-service` | 8085 | Movies, series, seasons, episodes, voiceovers, movie/episode ratings |
+| `photo-service` | 8086 | User photo albums and photos |
+| `asr-service` | 8087 | Speech-to-text: audio → timed WebVTT/LRC, async job queue (optional) |
 | `common-dto` | — | Shared request/response DTOs for Kafka and REST |
 
 ## Running
@@ -51,6 +60,7 @@ docker compose up --build
 - S3 (SeaweedFS): `http://localhost:8333`, Filer UI — `http://localhost:8888`
 - Every port, password and S3 credential lives in `.env`
 - SeaweedFS data is stored in the Docker volume `data` (override with `SEAWEEDFS_DATA_VOLUME`); check it with `docker volume inspect data`
+- The ASR Whisper model is baked into `asr-service` at build time (`ASR_MODEL`, `small` ≈ 0.5 GB by default); the first build takes a while and changing the model requires a rebuild
 
 **Remote deployment:** presigned URLs are signed against `S3_PUBLIC_ENDPOINT` from `.env` and opened by the user's browser, so on a server it must be the server's public address (e.g. `http://100.99.140.75:8333`), not `localhost` — otherwise the browser gets `CORS request did not succeed` with status `(null)`. After changing it, recreate `media-service`; SeaweedFS needs `-s3.allowedOrigins=*` (already in `docker-compose.yml`) and a recent image for CORS.
 
@@ -66,18 +76,27 @@ There are no seeded users — create the first account via `POST /api/auth/regis
 - CRUD across the whole music hierarchy with pagination and filters
 - Band membership and genres: attach `musicianIds` / `genreIds` on create and update
 - Track upload: create → get presigned URLs → push audio + WebVTT subtitles straight to S3 → attach the keys (duration is detected server-side with `ffprobe` from the uploaded file; the media-service image installs `ffmpeg`)
+- Optional lyrics from speech: `asr-service` transcribes tracks without any other lyrics source into timed WebVTT (`/api/asr/jobs` on the gateway, async with progress)
 - Streaming: signed URLs for audio and subtitles, seek via Range
 - Per-user playlists with ordered tracks (sparse positions) and a default "Liked Songs" playlist; likes are add/remove on it
 - Cross-device playback state (track, position, queue, shuffle/repeat) — resume on phone or desktop
 - Track deletion also removes its audio and subtitles from S3
 - Image uploads for avatars, bands, musicians, playlists and collections: presigned `PUT` + permanent anonymous-read `publicUrl`
+- Movies and episodes: media upload with subtitles, stream URLs, and 1–10 ratings (average + count denormalized)
+- Series → seasons → episodes tree; deleting a series or season cascades to its episodes
+- Voiceovers: per-movie or per-episode dub variants carrying a full video or an audio-only track plus their own subtitles
+- Automatic processing: movie poster frames from the uploaded video, photo thumbnails on create (and on demand)
+- User-owned photo albums and photos with pagination, album filters and cover images
 - Health checks on every service, OpenAPI on the gateway
 
 ## Not there yet
 
-- Deleting replaced images (old objects stay in the bucket; only track media is cleaned up)
 - Server-side role enforcement and protection against editing someone else's profile
+- Cleaning up cascade-deleted series/season episode files in S3 (only directly deleted media is removed)
 
 ## Docs
 
-- [FRONTEND_API.md](./FRONTEND_API.md) — every endpoint, payload shape, upload and streaming flow for the frontend
+- [FRONTEND_API.md](./FRONTEND_API.md) — auth, users, music endpoints, payload shapes, upload and streaming flows
+- [video-service/README.md](./video-service/README.md) — video endpoints, schema, ratings, upload pipeline
+- [photo-service/README.md](./photo-service/README.md) — photo endpoints, schema, thumbnail pipeline
+- [asr-service/README.md](./asr-service/README.md) — speech-to-text jobs, model build arg, configuration

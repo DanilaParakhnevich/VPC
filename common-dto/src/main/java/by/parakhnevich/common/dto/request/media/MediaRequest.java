@@ -28,7 +28,11 @@ public record MediaRequest(
         CREATE_UPLOAD,
         CREATE_DOWNLOAD,
         DELETE,
-        PROBE
+        PROBE,
+        /** Builds a JPEG thumbnail (max 640px wide) from the image at audioKey. */
+        PROCESS_IMAGE,
+        /** Extracts a JPEG poster frame from the video at audioKey. */
+        PROCESS_VIDEO
     }
 
     public enum MediaKind {

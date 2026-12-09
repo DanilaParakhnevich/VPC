@@ -1,0 +1,44 @@
+plugins {
+    id 'java'
+    id 'io.quarkus' version "${quarkusVersion}"
+    id 'io.freefair.lombok' version "${lombokVersion}"
+}
+
+group = 'by.parakhnevich'
+version = '1.0.0'
+
+java {
+    sourceCompatibility = '21'
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation enforcedPlatform("io.quarkus.platform:quarkus-bom:${quarkusVersion}")
+
+    implementation 'io.quarkus:quarkus-rest'
+    implementation 'io.quarkus:quarkus-rest-jsonb'
+
+    implementation 'io.quarkus:quarkus-arc'
+    implementation 'io.quarkus:quarkus-hibernate-orm'
+    implementation 'io.quarkus:quarkus-hibernate-validator'
+    implementation 'io.quarkus:quarkus-jdbc-postgresql'
+    implementation 'io.quarkus:quarkus-hibernate-orm-panache'
+    implementation 'io.quarkus:quarkus-flyway'
+
+    implementation 'io.quarkus:quarkus-messaging-kafka'
+
+    implementation 'io.quarkus:quarkus-jackson'
+
+    implementation 'io.quarkus:quarkus-smallrye-health'
+
+    implementation project(":common-dto")
+
+    testImplementation 'io.quarkus:quarkus-junit5'
+    testImplementation 'io.rest-assured:rest-assured'
+}

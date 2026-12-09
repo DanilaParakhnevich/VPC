@@ -47,6 +47,8 @@ public class MediaRequestConsumer {
                     durationSeconds = storageService.probeDuration(request.audioKey());
                     yield java.util.List.<MediaResponse.MediaUrl>of();
                 }
+                case PROCESS_IMAGE -> storageService.processImage(request.audioKey());
+                case PROCESS_VIDEO -> storageService.processVideo(request.audioKey());
             };
 
             LOGGER.infof("Sending response for request: %s", request.requestId());

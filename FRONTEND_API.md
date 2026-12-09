@@ -1,6 +1,6 @@
 # VPC Gateway API — для React-фронтенда
 
-Документ описывает все публичные эндпоинты `gateway-service`, форматы запросов/ответов и последовательности вызовов для логина, регистрации и работы с музыкой (включая загрузку аудио и стриминг из S3).
+Документ описывает все публичные эндпоинты `gateway-service`, форматы запросов/ответов и последовательности вызовов для логина, регистрации, работы с музыкой, видео и фото (включая загрузку медиа и стриминг из S3).
 
 ## 1. База
 
@@ -39,7 +39,8 @@
 | 401 | Нет токена или токен невалиден (на защищённых эндпоинтах) |
 | 404 | Сущность не найдена |
 | 409 | Дубликат (username/email/название) |
-| 504 | Внутренний сервис (user/music) не ответил за 6 с |
+| 504 | Внутренний сервис (user/music/video/photo) не ответил за 6 с |
+| 504 | media-service не ответил за 45 с на обработке изображения/постера (`ffmpeg`/ImageIO) |
 | 500 | Внутренняя ошибка |
 
 Важно: у `login`/`register` **тело ошибки пустое** — только статус. Нельзя отличить «нет пользователя» от «неверный пароль» (оба 400).
@@ -581,7 +582,408 @@ await fetch(res.subtitlesUploadUrl, {
 
 ---
 
-## 9. Чего пока нет (важно для планирования UI)
+## 9. Видео: фильмы, сериалы, сезоны, эпизоды, озвучки — `/api/video/*`
+
+### 9.1 Форматы ответов
+
+Те же конверты, что у музыки, но **без поля `entity`**: тип лежит только в `responseType`.
+
+| `responseType` | Что это |
+|----------------|---------|
+| `MOVIE` | фильм |
+| `SERIES` | сериал (со сводкой сезонов) |
+| `SEASON` | сезон |
+| `EPISODE` | эпизод |
+| `VOICEOVER` | озвучка |
+| `RATING` | результат оценки |
+| `PAGE` | страница; `content` — массив таких же объектов |
+| `DELETED` | результат удаления |
+| `ERROR` | ошибка |
+
+`responseCode`: `OK | BAD_REQUEST | NOT_FOUND | ALREADY_EXISTS | TIMEOUT`, дублирует HTTP-статус. В отличие от музыки, `message` у ошибок видео **заполнен** (`"Episode 2 already exists in season 1"` и т.п.).
+
+Pagination: `page` с 0, `size` по умолчанию 20. Partial update (`PUT`) — только изменяемые поля.
+
+Пример `MOVIE`:
+
+```json
+{
+  "responseType": "MOVIE",
+  "requestId": "5f0c...",
+  "id": 1,
+  "title": "Interstellar",
+  "description": null,
+  "releaseYear": 2014,
+  "posterUrl": "http://<s3-host>:8333/media/photo/5/....jpg",
+  "backdropUrl": null,
+  "videoKey": "video/1/5b0f3e2a-....mp4",
+  "subtitleKey": "video/1/7d1c9a44-....vtt",
+  "durationSeconds": 10140,
+  "averageRating": 8.7,
+  "ratingCount": 120,
+  "createdAt": "2026-12-10T10:15:30.123",
+  "updatedAt": "2026-12-10T10:15:30.123",
+  "responseCode": "OK",
+  "dateTime": "2026-12-10T10:15:30.123"
+}
+```
+
+### 9.2 Фильмы — `/api/video/movies`
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/video/movies` | Создать фильм |
+| GET | `/api/video/movies/{id}` | По id |
+| GET | `/api/video/movies?page&size&titleLike&releaseYear` | Страница |
+| PUT | `/api/video/movies/{id}` | Partial update |
+| DELETE | `/api/video/movies/{id}` | Удалить фильм + видео/субтитры из S3 |
+| POST | `/api/video/movies/{id}/upload-url?contentType=video/mp4&withSubtitles=true` | Presigned URL на видео и (опционально) субтитры |
+| PUT | `/api/video/movies/{id}/media` | Прикрепить/заменить видео и субтитры |
+| GET | `/api/video/movies/{id}/stream-url` | Presigned URL на просмотр |
+| POST | `/api/video/movies/{id}/poster` | Сделать постер из загруженного видео (ffmpeg) |
+| PUT | `/api/video/movies/{id}/rating` | Оценить 1–10 |
+| GET | `/api/video/movies/{id}/rating` | Моя оценка + средняя |
+
+Create body (обязателен только `title`; медиа можно прикрепить позже):
+
+```json
+{
+  "title": "Interstellar",
+  "description": "Space, time, corn",
+  "releaseYear": 2014,
+  "posterUrl": "<publicUrl из /api/media/photos/upload-url>",
+  "backdropUrl": null,
+  "videoKey": null,
+  "subtitleKey": null,
+  "durationSeconds": null
+}
+```
+
+Update — `title`, `description`, `releaseYear`, `posterUrl`, `backdropUrl`, `videoKey`, `subtitleKey`, `durationSeconds`.
+
+### 9.3 Сериалы и сезоны — `/api/video/series`, `/api/video/seasons`
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/video/series` | Создать сериал: `{ title, description?, startYear?, endYear?, posterUrl?, backdropUrl? }` |
+| GET | `/api/video/series/{id}` | Сериал со сводкой сезонов |
+| GET | `/api/video/series?page&size&titleLike` | Страница |
+| PUT | `/api/video/series/{id}` | Partial update |
+| DELETE | `/api/video/series/{id}` | Удалить сериал (каскадно сезоны/эпизоды в БД) |
+| GET | `/api/video/series/{id}/seasons` | Сезоны сериала |
+| POST | `/api/video/seasons` | Создать сезон: `{ seriesId, number, title?, posterUrl? }` |
+| GET | `/api/video/seasons/{id}` | Сезон по id |
+| GET | `/api/video/seasons?seriesId=1` | Сезоны сериала (`seriesId` обязателен) |
+| PUT | `/api/video/seasons/{id}` | Partial update: `number`, `title`, `posterUrl` |
+| DELETE | `/api/video/seasons/{id}` | Удалить сезон (каскадно эпизоды) |
+
+`SERIES` содержит `seasons` и `episodeCount`:
+
+```json
+{
+  "responseType": "SERIES",
+  "id": 3, "title": "Dark", "description": null,
+  "startYear": 2017, "endYear": 2020,
+  "posterUrl": "...", "backdropUrl": null,
+  "seasons": [
+    { "id": 10, "number": 1, "title": "Season 1", "posterUrl": null, "episodeCount": 10 }
+  ],
+  "episodeCount": 10,
+  "responseCode": "OK", "dateTime": "..."
+}
+```
+
+`SEASON` содержит `id, seriesId, number, title, posterUrl, episodeCount`.
+
+Уникальность: `number` сезона уникален внутри сериала, `number` эпизода — внутри сезона (409 `ALREADY_EXISTS`).
+
+### 9.4 Эпизоды — `/api/video/episodes`
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/video/episodes` | Создать эпизод |
+| GET | `/api/video/episodes/{id}` | По id |
+| GET | `/api/video/episodes?page&size&seasonId&seriesId&titleLike` | Страница |
+| PUT | `/api/video/episodes/{id}` | Partial update (можно `seasonId`/`number`) |
+| DELETE | `/api/video/episodes/{id}` | Удалить + видео/субтитры из S3 |
+| POST | `/api/video/episodes/{id}/upload-url?contentType=video/mp4&withSubtitles=true` | Presigned URL |
+| PUT | `/api/video/episodes/{id}/media` | Прикрепить/заменить медиа |
+| GET | `/api/video/episodes/{id}/stream-url` | Presigned URL на просмотр |
+| PUT | `/api/video/episodes/{id}/rating` | Оценить 1–10 |
+| GET | `/api/video/episodes/{id}/rating` | Моя оценка + средняя |
+
+Create body (`seasonId`, `number`, `title` обязательны):
+
+```json
+{
+  "seasonId": 10,
+  "number": 1,
+  "title": "Secrets",
+  "description": null,
+  "videoKey": null,
+  "subtitleKey": null,
+  "durationSeconds": null
+}
+```
+
+`EPISODE` содержит `id, seasonId, seriesId, number, title, description, videoKey, subtitleKey, durationSeconds, averageRating, ratingCount`.
+
+### 9.5 Озвучки — `/api/video/voiceovers`
+
+Озвучка привязана ровно к одному фильму **или** эпизоду и может нести полное видео либо только аудио-дорожку, плюс свои субтитры.
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/video/voiceovers` | Создать `{ movieId XOR episodeId, name, language?, videoKey?, audioKey?, subtitleKey? }` |
+| GET | `/api/video/voiceovers/{id}` | По id |
+| GET | `/api/video/voiceovers?movieId=1` или `?episodeId=2` | Список озвучек целиком (без пагинации) |
+| PUT | `/api/video/voiceovers/{id}` | Partial update: `name`, `language`, `videoKey`, `audioKey`, `subtitleKey` |
+| DELETE | `/api/video/voiceovers/{id}` | Удалить + медиа из S3 |
+| POST | `/api/video/voiceovers/{id}/upload-url?contentType=audio/mpeg&withSubtitles=true` | `audio/*` — аудио-дорожка, `video/*` — полное видео |
+| PUT | `/api/video/voiceovers/{id}/media` | `{ videoKey? | audioKey?, subtitleKey? }` |
+| GET | `/api/video/voiceovers/{id}/stream-url` | Presigned URL на медиа озвучки |
+
+- Ровно один из `movieId` / `episodeId`: оба или ни одного → 400.
+- `name` обязателен; `language` — свободная строка (`"ru"`, `"en"`).
+- `GET` списка без `movieId`/`episodeId` → 400.
+
+### 9.6 Загрузка видео и субтитров
+
+Аналогично трекам: черновик → presigned URL → `PUT` в S3 → `PUT .../media`.
+
+`POST /api/video/movies/{id}/upload-url?contentType=video/mp4&withSubtitles=true` (или эпизод):
+
+```json
+{
+  "videoKey": "video/1/5b0f3e2a-....mp4",
+  "videoUploadUrl": "http://<s3-host>:8333/media/video/1/5b0f3e2a-....mp4?X-Amz-...",
+  "videoContentType": "video/mp4",
+  "subtitlesKey": "video/1/7d1c9a44-....vtt",
+  "subtitlesUploadUrl": "http://<s3-host>:8333/media/video/1/7d1c9a44-....vtt?X-Amz-...",
+  "expiresIn": 1800
+}
+```
+
+- `contentType` обязан быть `video/*` (иначе 400). Для субтитров — `withSubtitles=true`, `PUT` с `Content-Type: text/vtt`.
+- Для озвучки тот же эндпоинт у `/api/video/voiceovers/{id}/upload-url`; при `audio/*` ответ содержит `"mediaType": "AUDIO"`, ключ в `key`, ссылка в `uploadUrl` (единая форма, не `audioKey/audioUploadUrl`).
+- Затем `PUT /api/video/movies/{id}/media`:
+
+```json
+{ "videoKey": "video/1/....mp4", "subtitleKey": "video/1/....vtt", "duration": 10140 }
+```
+
+`duration` можно не передавать — сервер определит через `ffprobe`. Заменённые видео/субтитры удаляются из S3.
+- Озвучка: `PUT /api/video/voiceovers/{id}/media` с `videoKey` **или** `audioKey` и `subtitleKey`.
+- Стриминг: `GET /api/video/movies/{id}/stream-url` → `{ videoUrl, subtitlesUrl, expiresIn }` (у озвучки поле называется `mediaUrl`). 404, если медиа ещё не загружено. Range/seek работает.
+
+### 9.7 Постеры и изображения
+
+- Постер/фон — обычная картинка: `POST /api/media/photos/upload-url?contentType=image/jpeg` → `PUT` в S3 → сохранить `publicUrl` в `posterUrl`/`backdropUrl` при создании/обновлении.
+- Уменьшить картинку до JPEG 640px: `POST /api/media/thumbnails?key=<imageKey>` → `{ key, url, publicUrl, expiresIn }`.
+- Сделать постер из самого фильма: `POST /api/video/movies/{id}/poster` — вызов синхронный, может занять до ~45 с; ответ — обновлённый `MOVIE` с заполненным `posterUrl`.
+
+### 9.8 Рейтинги фильмов и эпизодов
+
+`PUT /api/video/movies/{id}/rating` (или `/api/video/episodes/{id}/rating`):
+
+```json
+{ "score": 8 }
+```
+
+`score` — целое **1..10**, иначе 400. Пользователь берётся из JWT — `userId` в теле не передаётся. Повторная оценка перезаписывает предыдущую.
+
+200 — `RATING`:
+
+```json
+{
+  "responseType": "RATING",
+  "requestId": "...",
+  "targetType": "MOVIE",
+  "targetId": 1,
+  "userId": 7,
+  "score": 8,
+  "averageRating": 8.7,
+  "ratingCount": 120,
+  "responseCode": "OK",
+  "dateTime": "..."
+}
+```
+
+`GET .../rating` возвращает то же самое; `score` будет `null`, если пользователь ещё не оценивал. Средняя и количество уже денормализованы в `MOVIE`/`EPISODE`, так что в списках достаточно `averageRating`/`ratingCount`.
+
+### 9.9 Удаление и S3
+
+- `DELETE` фильма/эпизода/озвучки удаляет запись и её видео/аудио/субтитры из S3.
+- `DELETE` сериала/сезона каскадно удаляет эпизоды **в БД**; файлы этих эпизодов в S3 не чистятся (ограничение, см. раздел 11).
+
+---
+
+## 10. Фото: альбомы и фотографии — `/api/photo/*`
+
+### 10.1 Форматы ответов
+
+| `responseType` | Что это |
+|----------------|---------|
+| `ALBUM` | альбом (`photoCount` — число фото) |
+| `PHOTO` | фотография |
+| `PAGE` | страница |
+| `DELETED` | удаление |
+| `ERROR` | ошибка с `message` |
+
+`responseCode` — как у видео. Все фото и альбомы принадлежат пользователю из JWT.
+
+### 10.2 Альбомы — `/api/photo/albums`
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/photo/albums` | Создать альбом текущего пользователя |
+| GET | `/api/photo/albums/{id}` | По id |
+| GET | `/api/photo/albums?ownerId&page&size&titleLike` | Страница; без `ownerId` — альбомы текущего пользователя |
+| PUT | `/api/photo/albums/{id}` | Partial update (только владелец) |
+| DELETE | `/api/photo/albums/{id}` | Удалить (только владелец); фото остаются с `albumId: null` |
+
+Create body:
+
+```json
+{ "title": "Trip to Italy", "description": "2024", "coverUrl": "<publicUrl>" }
+```
+
+`ALBUM`:
+
+```json
+{
+  "responseType": "ALBUM",
+  "id": 5, "ownerId": 7, "title": "Trip to Italy", "description": "2024",
+  "coverUrl": "...", "photoCount": 42,
+  "createdAt": "...", "updatedAt": "...",
+  "responseCode": "OK", "dateTime": "..."
+}
+```
+
+Чужой альбом при `PUT`/`DELETE` → **404** (не 403 — не раскрываем существование).
+
+### 10.3 Фотографии — `/api/photo/photos`
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/photo/photos/upload-url?contentType=image/jpeg` | Presigned URL + постоянный `publicUrl` |
+| POST | `/api/photo/photos` | Создать фото текущего пользователя (+ авто-превью) |
+| GET | `/api/photo/photos/{id}` | По id |
+| GET | `/api/photo/photos?ownerId&albumId&page&size&titleLike` | Страница; без `ownerId` — фото текущего пользователя |
+| PUT | `/api/photo/photos/{id}` | Partial update (только владелец) |
+| DELETE | `/api/photo/photos/{id}` | Удалить (только владелец) + картинку из S3 |
+| POST | `/api/photo/photos/{id}/thumbnail` | Пересобрать превью из `imageKey` |
+
+Upload-url ответ:
+
+```json
+{
+  "key": "photo/7/2f9c6d1e-....jpg",
+  "uploadUrl": "http://<s3-host>:8333/media/photo/7/2f9c6d1e-....jpg?X-Amz-...",
+  "publicUrl": "http://<s3-host>:8333/media/photo/7/2f9c6d1e-....jpg",
+  "contentType": "image/jpeg",
+  "expiresIn": 1800
+}
+```
+
+Create body (`imageUrl` обязателен):
+
+```json
+{
+  "albumId": 5,
+  "title": "Colosseum",
+  "description": "Rome",
+  "imageKey": "photo/7/2f9c6d1e-....jpg",
+  "imageUrl": "<publicUrl из upload-url>",
+  "width": 4032,
+  "height": 3024,
+  "takenAt": "2024-05-12T18:30:00"
+}
+```
+
+- Если передан `imageKey`, а `thumbnailUrl` пустой, gateway сам вызовет обработку (JPEG до 640px) и сохранит `thumbnailUrl`. Вызов синхронный — до ~45 с на большую картинку.
+- `PUT` принимает те же поля; `albumId: null` отвязывает фото от альбома; `takenAt` — ISO-8601 без зоны. При смене `imageKey` старый файл удаляется из S3.
+- Сортировка списка: по `takenAt` (если есть), иначе по `createdAt`, по убыванию.
+- `PHOTO`:
+
+```json
+{
+  "responseType": "PHOTO",
+  "id": 9, "ownerId": 7, "albumId": 5,
+  "title": "Colosseum", "description": "Rome",
+  "imageKey": "photo/7/....jpg",
+  "imageUrl": "http://<s3-host>:8333/media/photo/7/....jpg",
+  "thumbnailUrl": "http://<s3-host>:8333/media/photo/thumbnails/....jpg",
+  "width": 4032, "height": 3024,
+  "takenAt": "2024-05-12T18:30:00",
+  "createdAt": "...", "updatedAt": "...",
+  "responseCode": "OK", "dateTime": "..."
+}
+```
+
+### 10.4 Пайплайн загрузки фото
+
+1. `POST /api/photo/photos/upload-url?contentType=image/jpeg` (с JWT) → `key`, `uploadUrl`, `publicUrl`.
+2. `PUT uploadUrl` с `Content-Type` **ровно** из ответа, без `Authorization`.
+3. `POST /api/photo/photos` с `imageKey` и `imageUrl = publicUrl`; превью сгенерируется автоматически.
+4. В UI можно сразу использовать `thumbnailUrl` (или `imageUrl`) в `<img src>` — ссылки постоянные и анонимные.
+
+Ограничения: ImageIO понимает JPEG/PNG/GIF/BMP (WebP нужен отдельный кодек); прозрачность PNG заливается белым; серверного лимита размера нет — сжимайте на клиенте.
+
+---
+
+## 11. ASR: речь в текст (опционально) — `/api/asr/*`
+
+Отдельный сервис `asr-service` (faster-whisper, CPU) превращает аудио в тайминги. Джобы асинхронные: загрузка файла отвечает сразу, результат забирается поллингом. Bulk-загрузчик фронта включает ASR галочкой и использует его только для треков, где нет текста из sidecar/тегов/LRCLIB.
+
+### POST /api/asr/jobs
+
+`multipart/form-data`, JWT обязателен.
+
+| Поле | Обяз. | Описание |
+|------|-------|----------|
+| `file` | да | mp3, m4a, mp4, flac, wav, ogg, opus, webm, aac, wma, mkv, mov; до 200 МБ (`ASR_MAX_FILE_MB`) |
+| `language` | нет | `ru`, `en`; пусто = автоопределение |
+| `duration` | нет | длительность в секундах (клиентский probe), улучшает прогресс |
+
+`202` — сразу объект джобы:
+
+```json
+{ "jobId": "5f0c…", "status": "QUEUED", "progress": null, "language": null,
+  "durationSeconds": null, "vtt": null, "lrc": null, "text": null, "error": null }
+```
+
+Ошибки: `400` пустой/битый файл или неверный `duration`, `413` слишком большой, `415` расширение не поддержано, `429` очередь заполнена, `504` asr-service недоступен.
+
+### GET /api/asr/jobs/{jobId}
+
+Поллинг раз в ~2 с:
+
+```json
+{
+  "jobId": "5f0c…",
+  "status": "RUNNING",        // QUEUED | RUNNING | DONE | FAILED | CANCELLED
+  "progress": 0.42,           // 0..1, null пока не начался
+  "language": null,           // определённый язык (до DONE может быть null)
+  "durationSeconds": 213.5,
+  "vtt": null,                // после DONE — WebVTT
+  "lrc": null,                // после DONE — LRC [mm:ss.xx]
+  "text": null,               // после DONE — plain-текст
+  "error": null               // после FAILED
+}
+```
+
+`404` — такой джобы нет (истекла по TTL через час после завершения). Готовый `vtt` — обычный WebVTT: его можно сохранить как субтитры трека (`PUT /api/tracks/{id}/upload-url?...&withSubtitles=true` → `PUT` в S3 → `PUT .../media`), а `lrc` удобно показывать в редакторе.
+
+### DELETE /api/asr/jobs/{jobId}
+
+`204` — отменить джобу и удалить временный файл; `404` — уже нет.
+
+Ограничения: воркеров `ASR_WORKERS=1` по умолчанию и один файл на воркер; на CPU транскрипция занимает примерно длительность трека (модель `small`), поэтому прогресс и предупреждение в UI обязательны. Модель фиксируется при сборке образа (`ASR_MODEL`).
+
+---
+
+## 12. Чего пока нет (важно для планирования UI)
 
 1. **Удаление старых изображений** — при замене фото прежний объект остаётся в бакете; эндпоинта удаления картинок нет (в отличие от медиа трека).
 2. **Замена медиа** — используйте `PUT /api/tracks/{id}/media` (старые объекты удаляются из S3). При замене через обычный `PUT /api/tracks/{id}` старые объекты остаются в бакете.
@@ -591,10 +993,15 @@ await fetch(res.subtitlesUploadUrl, {
 6. Логаут — только на клиенте (удалить токен); серверного blacklist нет.
 7. Синхронизация воспроизведения — через polling (`PUT` раз в 5–10 с + `GET` при старте), без push/WebSocket и без «активного устройства», как в Spotify Connect. Гонка двух устройств разрешается «последний писатель побеждает».
 8. Плейлисты принадлежат пользователю и проверяют владельца (чужие → 404), но остальные эндпоинты по-прежнему без ролевых ограничений.
+9. **Видео: каскадное удаление файлов** — `DELETE` сериала/сезона чистит эпизоды в БД, но их видео/субтитры остаются в S3. Удаление каждого эпизода по отдельности сначала чистит файлы.
+10. **Видео: обработка синхронная** — генерация постера (`POST .../poster`) и превью фото идут через Kafka и ждут до ~45 с; показывайте спиннер и не выставляйте клиентский таймаут меньше минуты.
+11. **Фото: нет удаления превью отдельно** — при смене `imageKey` старый файл удаляется, а осиротевшее превью (`photo/thumbnails/...`) остаётся; пересобрать — `POST /api/photo/photos/{id}/thumbnail`.
+12. **Фото: сортировки фиксированы** — по `takenAt`/`createdAt` по убыванию; сортировку по другим полям фронт делает сам.
+13. **ASR медленный и без базы** — джобы живут в памяти asr-service: при перезапуске контейнера незавершённые пропадают, готовые доступны час. На CPU это минуты на трек; не включайте ASR по умолчанию и не ставьте клиентский таймаут меньше часа на всю джобу.
 
 ---
 
-## 10. Мини-пример на фронте
+## 13. Мини-пример на фронте
 
 ```ts
 const API = 'http://localhost:8080';
@@ -634,9 +1041,9 @@ const page = await api<{ content: any[]; totalElements: number }>(
 
 ---
 
-## 11. Что изменилось и чек-лист фронтенда
+## 14. Что изменилось и чек-лист фронтенда
 
-### 11.1 Изменения на бэке, на которые нужно отреагировать
+### 14.1 Изменения на бэке, на которые нужно отреагировать
 
 | Изменение | Что делать на фронте |
 |-----------|----------------------|
@@ -644,10 +1051,13 @@ const page = await api<{ content: any[]; totalElements: number }>(
 | `PUT /api/tracks/{id}/media` + presigned upload | Реализовать полный цикл загрузки: черновик → `upload-url` → `PUT` в S3 → `PUT media` |
 | `POST /api/media/photos/upload-url` (новое) | Загрузка картинок для аватаров, бэндов, артистов, плейлистов и релизов: `upload-url` → `PUT` в S3 → сохранить `publicUrl` в `avatarUrl`/`imageUrl` |
 | Видео и субтитры (`withSubtitles=true`, `text/vtt`) | Плеер должен уметь `<video>` и `<track kind="subtitles">` |
+| Новый сервис видео `/api/video/*` | Разделы «Фильмы» и «Сериалы», страница сезона/эпизода, выбор озвучки, оценки 1–10, генерация постера |
+| Новый сервис фото `/api/photo/*` | Экран «Альбомы» и «Фотографии»: загрузка, сетка превью (`thumbnailUrl`), лайтбокс (`imageUrl`), владение через JWT |
 | Плейлисты и лайки `/api/me/playlists`, `/api/me/likes` | Экран «Мои плейлисты», дефолтный «Liked Songs», лайк на треке |
 | Состояние воспроизведения `/api/me/playback-state` | Синхронизация позиции/очереди между устройствами через polling |
+| ASR `/api/asr/jobs` | Галочка «транскрибировать, если нет текста» в bulk-загрузке: `POST` → поллинг → `vtt` идёт в субтитры трека |
 
-### 11.2 Чек-лист
+### 14.2 Чек-лист
 
 **Auth и общий слой**
 - [ ] `accessToken` в `localStorage`, каждый `/api/*`-запрос с `Authorization: Bearer`.
@@ -675,6 +1085,24 @@ const page = await api<{ content: any[]; totalElements: number }>(
 - [ ] Превью и валидация на клиенте: принимать `image/jpeg|png|webp`, сжимать большие файлы, показывать прогресс (XHR).
 - [ ] При замене фото старый файл остаётся в S3 — это ожидаемо, отдельного удаления нет.
 
+**Видео: фильмы и сериалы**
+- [ ] Списки `/api/video/movies` и `/api/video/series` — пагинация как у треков (`page`/`size`, фильтр `titleLike`); `responseType` вместо `entity`.
+- [ ] Страница сериала: `GET /api/video/series/{id}` (сезоны со сводкой) → `GET /api/video/episodes?seriesId=...` для сетки.
+- [ ] Загрузка видео: `upload-url?contentType=video/mp4&withSubtitles=true` → `PUT` видео и `PUT` `.vtt` (`text/vtt`) → `PUT .../media` (`videoKey`, `subtitleKey`; `duration` необязателен).
+- [ ] Плеер: `stream-url` → `videoUrl` в `<video>`, `subtitlesUrl` в `<track kind="subtitles">`; ссылки 30 минут, обновляйте перед долгим просмотром.
+- [ ] Озвучки: `GET /api/video/voiceovers?movieId=`/`?episodeId=` → селектор; `stream-url` отдаёт `mediaUrl` (видео или аудио — смотрите `mediaType` при загрузке).
+- [ ] Оценки: `PUT .../rating { score: 1..10 }` (идемпотентно, перезаписывает); в списках показывайте `averageRating`/`ratingCount`, свою оценку — из `GET .../rating`.
+- [ ] Постер: либо картинка через `/api/media/photos/upload-url`, либо `POST /api/video/movies/{id}/poster` (до ~45 с, показывайте спиннер).
+- [ ] Удаление сериала/сезона чистит эпизоды в БД, но не их файлы в S3 — не рассчитывайте на серверную уборку всего дерева.
+
+**Фото: альбомы и фотографии**
+- [ ] Загрузка: `POST /api/photo/photos/upload-url?contentType=image/jpeg` → `PUT` → `POST /api/photo/photos` с `imageKey` + `imageUrl=publicUrl`; превью соберётся само.
+- [ ] Сетка альбома — `thumbnailUrl`, лайтбокс — `imageUrl`; обе ссылки постоянные и анонимные, авторизация для `<img>` не нужна.
+- [ ] Владение: списки без `ownerId` отдают «мои» объекты; `PUT`/`DELETE` чужого → `404` (трактуйте как «не найдено»).
+- [ ] Альбом: `photoCount` для карточки, `coverUrl` для обложки; удаление альбома отвязывает фото (`albumId: null`), а не удаляет их.
+- [ ] Обработку превью (до ~45 с) показывайте состоянием «обрабатывается»; при ошибке доступен `POST /api/photo/photos/{id}/thumbnail`.
+- [ ] Клиентская валидация: `image/jpeg|png|gif|bmp` (WebP сервер не декодирует), сжатие и прогресс через XHR.
+
 **Плейлисты и лайки**
 - [ ] `GET /api/me/playlists` → сайдбар, дефолтный плейлист первым, `trackCount` в строке.
 - [ ] `POST/PUT/DELETE /api/me/playlists[/{id}]`; у `isDefault` кнопку удаления скрыть/дисейблить (сервер вернёт 400).
@@ -689,6 +1117,14 @@ const page = await api<{ content: any[]; totalElements: number }>(
 - [ ] Во время игры — `PUT /api/me/playback-state` раз в 5–10 секунд + на смене трека, паузе, stop, `visibilitychange`/`pagehide` (`navigator.sendBeacon` или `fetch(..., { keepalive: true })`).
 - [ ] `repeatMode: OFF | ONE | ALL`, `shuffle: boolean` — хранить в состоянии плеера и отправлять на сервер.
 - [ ] Конфликт двух устройств — «последний писатель побеждает»; не нужен WebSocket/Connect.
+
+**ASR (опционально)**
+- [ ] ASR выключен по умолчанию; включается галочкой и работает только для треков без текста из sidecar/тегов/LRCLIB.
+- [ ] `POST /api/asr/jobs` (multipart `file`, опц. `language`, `duration`) → `jobId`; `202`, лимит файла 200 МБ.
+- [ ] Поллинг `GET /api/asr/jobs/{jobId}` раз в 2 с: `progress` — в прогресс-бар строки, `status DONE` → `vtt` в субтитры трека, `lrc` — в редактор.
+- [ ] `FAILED`/`CANCELLED` не блокируют загрузку: трек всё равно сохраняется без субтитров, покажите предупреждение.
+- [ ] `429` (очередь) и `504` (сервис лежит) — мягкая ошибка с retry, не «упавший» трек.
+- [ ] `DELETE /api/asr/jobs/{jobId}` при отмене/таймауте, чтобы не держать CPU.
 
 **Ограничения, учитываемые в UI**
 - [ ] Замена картинки не удаляет старый объект из S3 — не плодите лишние загрузки.

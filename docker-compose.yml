@@ -66,6 +66,8 @@ services:
       ACTUATOR_USER: ${GATEWAY_ACTUATOR_USER:-admin}
       ACTUATOR_PASSWORD: ${GATEWAY_ACTUATOR_PASSWORD:-admin123}
       SERVER_PORT: ${GATEWAY_PORT:-8080}
+      ASR_BASE_URL: http://asr-service:8080
+      ASR_MAX_FILE_MB: ${ASR_MAX_FILE_MB:-200}
       JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
     ports:
       - "${GATEWAY_SERVICE_SERVER_PORT:-8080}:8080"
@@ -80,6 +82,7 @@ services:
       start_period: 40s
     networks:
       - broker-network
+      - asr-network
 
   users-db:
     image: postgres:16-alpine
@@ -234,6 +237,150 @@ services:
       - s3-network
       - broker-network
 
+  video-db:
+    image: postgres:16-alpine
+    container_name: video-db
+    environment:
+      POSTGRES_DB: ${VIDEO_DB_NAME:-video}
+      POSTGRES_USER: ${VIDEO_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${VIDEO_DB_PASSWORD:-1234}
+    ports:
+      - "${VIDEO_SERVICE_DATABASE_PORT:-5434}:5432"
+    volumes:
+      - video_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${VIDEO_DB_USER:-postgres} -d ${VIDEO_DB_NAME:-video}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - video-network
+
+  video-service:
+    build:
+      context: .
+      dockerfile: video-service/Dockerfile
+    container_name: video-service
+    depends_on:
+      video-db:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVER: broker:9092
+      DATASOURCE_HOST: video-db
+      DATASOURCE_PORT: 5432
+      DATASOURCE_DATABASE: ${VIDEO_DB_NAME:-video}
+      DATASOURCE_USERNAME: ${VIDEO_DB_USER:-postgres}
+      DATASOURCE_PASSWORD: ${VIDEO_DB_PASSWORD:-1234}
+      JPA_SHOW_SQL: ${VIDEO_SHOW_SQL:-false}
+      LOG_LEVEL: ${VIDEO_LOG_LEVEL:-DEBUG}
+      ACTUATOR_USER: ${VIDEO_ACTUATOR_USER:-admin}
+      ACTUATOR_PASSWORD: ${VIDEO_ACTUATOR_PASSWORD:-admin123}
+      JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
+    ports:
+      - "${VIDEO_SERVICE_DEBUGGER_PORT:-5009}:5005"
+      - "${VIDEO_SERVICE_SERVER_PORT:-8085}:8080"
+    volumes:
+      - video_logs:/var/log/video-service
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/q/health" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    networks:
+      - video-network
+      - broker-network
+
+  photo-db:
+    image: postgres:16-alpine
+    container_name: photo-db
+    environment:
+      POSTGRES_DB: ${PHOTO_DB_NAME:-photo}
+      POSTGRES_USER: ${PHOTO_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${PHOTO_DB_PASSWORD:-1234}
+    ports:
+      - "${PHOTO_SERVICE_DATABASE_PORT:-5435}:5432"
+    volumes:
+      - photo_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${PHOTO_DB_USER:-postgres} -d ${PHOTO_DB_NAME:-photo}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - photo-network
+
+  photo-service:
+    build:
+      context: .
+      dockerfile: photo-service/Dockerfile
+    container_name: photo-service
+    depends_on:
+      photo-db:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVER: broker:9092
+      DATASOURCE_HOST: photo-db
+      DATASOURCE_PORT: 5432
+      DATASOURCE_DATABASE: ${PHOTO_DB_NAME:-photo}
+      DATASOURCE_USERNAME: ${PHOTO_DB_USER:-postgres}
+      DATASOURCE_PASSWORD: ${PHOTO_DB_PASSWORD:-1234}
+      JPA_SHOW_SQL: ${PHOTO_SHOW_SQL:-false}
+      LOG_LEVEL: ${PHOTO_LOG_LEVEL:-DEBUG}
+      ACTUATOR_USER: ${PHOTO_ACTUATOR_USER:-admin}
+      ACTUATOR_PASSWORD: ${PHOTO_ACTUATOR_PASSWORD:-admin123}
+      JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
+    ports:
+      - "${PHOTO_SERVICE_DEBUGGER_PORT:-5010}:5005"
+      - "${PHOTO_SERVICE_SERVER_PORT:-8086}:8080"
+    volumes:
+      - photo_logs:/var/log/photo-service
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/q/health" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    networks:
+      - photo-network
+      - broker-network
+
+  asr-service:
+    build:
+      context: .
+      dockerfile: asr-service/Dockerfile
+      args:
+        ASR_MODEL: ${ASR_MODEL:-small}
+    container_name: asr-service
+    environment:
+      ASR_MODEL: ${ASR_MODEL:-small}
+      ASR_MODEL_DIR: /models
+      ASR_DEVICE: ${ASR_DEVICE:-cpu}
+      ASR_COMPUTE_TYPE: ${ASR_COMPUTE_TYPE:-int8}
+      ASR_LANGUAGE: ${ASR_LANGUAGE:-}
+      ASR_WORKERS: ${ASR_WORKERS:-1}
+      ASR_BEAM_SIZE: ${ASR_BEAM_SIZE:-1}
+      ASR_CPU_THREADS: ${ASR_CPU_THREADS:-0}
+      ASR_VAD_FILTER: ${ASR_VAD_FILTER:-true}
+      ASR_QUEUE_SIZE: ${ASR_QUEUE_SIZE:-64}
+      ASR_MAX_FILE_MB: ${ASR_MAX_FILE_MB:-200}
+      ASR_JOB_TTL_SECONDS: ${ASR_JOB_TTL_SECONDS:-3600}
+    ports:
+      - "${ASR_SERVICE_SERVER_PORT:-8087}:8080"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/health" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - asr-network
+
 volumes:
   data:
     # Reserved volume on the remote host; created under this exact name if missing.
@@ -241,9 +388,13 @@ volumes:
   gateway_logs:
   user_postgres_data:
   music_postgres_data:
+  video_postgres_data:
+  photo_postgres_data:
   user_logs:
   music_logs:
   media_logs:
+  video_logs:
+  photo_logs:
 
 networks:
   broker-network:
@@ -253,4 +404,10 @@ networks:
   user-network:
     driver: bridge
   music-network:
+    driver: bridge
+  video-network:
+    driver: bridge
+  photo-network:
+    driver: bridge
+  asr-network:
     driver: bridge

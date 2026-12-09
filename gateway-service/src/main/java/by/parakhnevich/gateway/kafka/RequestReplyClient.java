@@ -21,7 +21,7 @@ import java.util.function.Function;
 public abstract class RequestReplyClient<T> {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RequestReplyClient.class);
-    private static final long TIMEOUT_SECONDS = 5;
+    private static final long DEFAULT_TIMEOUT_SECONDS = 5;
 
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
@@ -29,6 +29,7 @@ public abstract class RequestReplyClient<T> {
     private final Class<T> responseType;
     private final Function<T, String> requestIdExtractor;
     private final Function<String, T> timeoutResponse;
+    private final long timeoutSeconds;
     private final Map<String, CompletableFuture<T>> pendingRequests = new ConcurrentHashMap<>();
     private final ScheduledExecutorService timeoutScheduler = Executors.newSingleThreadScheduledExecutor();
 
@@ -38,12 +39,24 @@ public abstract class RequestReplyClient<T> {
                                  Class<T> responseType,
                                  Function<T, String> requestIdExtractor,
                                  Function<String, T> timeoutResponse) {
+        this(kafkaTemplate, objectMapper, topic, responseType, requestIdExtractor, timeoutResponse,
+                DEFAULT_TIMEOUT_SECONDS);
+    }
+
+    protected RequestReplyClient(KafkaTemplate<String, String> kafkaTemplate,
+                                 ObjectMapper objectMapper,
+                                 String topic,
+                                 Class<T> responseType,
+                                 Function<T, String> requestIdExtractor,
+                                 Function<String, T> timeoutResponse,
+                                 long timeoutSeconds) {
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
         this.topic = topic;
         this.responseType = responseType;
         this.requestIdExtractor = requestIdExtractor;
         this.timeoutResponse = timeoutResponse;
+        this.timeoutSeconds = timeoutSeconds;
     }
 
     protected CompletableFuture<T> send(String requestId, Object request) throws JsonProcessingException {
@@ -56,7 +69,7 @@ public abstract class RequestReplyClient<T> {
                 LOGGER.warn("Request timeout: {}", requestId);
                 pending.complete(timeoutResponse.apply(requestId));
             }
-        }, TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }, timeoutSeconds, TimeUnit.SECONDS);
 
         kafkaTemplate.send(topic, requestId, objectMapper.writeValueAsString(request))
                 .whenComplete((result, e) -> {

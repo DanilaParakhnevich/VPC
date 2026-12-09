@@ -2,6 +2,11 @@ spring:
   application:
     name: gateway-service
 
+  servlet:
+    multipart:
+      max-file-size: ${ASR_MAX_FILE_MB:200}MB
+      max-request-size: ${ASR_MAX_REQUEST_MB:210}MB
+
   kafka:
     bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:broker:9092}
     consumer:
@@ -46,3 +51,9 @@ kafka:
   timeout: 6
 jwt:
   secret: ${JWT_SECRET:5367566859703373367639792F423F452848284D6251655468576D5A71347437}
+
+asr:
+  base-url: ${ASR_BASE_URL:http://asr-service:8080}
+  connect-timeout-seconds: 5
+  read-timeout-seconds: 120
+  max-file-mb: ${ASR_MAX_FILE_MB:200}
