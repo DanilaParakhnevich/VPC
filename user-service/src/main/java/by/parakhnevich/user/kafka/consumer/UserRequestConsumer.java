@@ -3,15 +3,18 @@ package by.parakhnevich.user.kafka.consumer;
 import by.parakhnevich.common.dto.request.user.UserRequest;
 import by.parakhnevich.common.dto.response.user.UserResponse;
 import by.parakhnevich.user.domain.entity.Role;
+import by.parakhnevich.user.domain.entity.PlaybackState;
 import by.parakhnevich.user.kafka.exception.BadCredentialsException;
 import by.parakhnevich.user.kafka.exception.UserAlreadyExistsException;
 import by.parakhnevich.user.kafka.exception.UserNotFoundException;
+import by.parakhnevich.user.repository.PlaybackStateRepository;
 import by.parakhnevich.user.repository.UserRepository;
 import by.parakhnevich.user.utils.CustomObjectMapper;
 import by.parakhnevich.user.utils.JwtService;
 import by.parakhnevich.user.utils.PasswordHasher;
 import by.parakhnevich.user.utils.mapper.UserMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -40,6 +43,8 @@ public class UserRequestConsumer {
     @Inject
     UserRepository userRepository;
     @Inject
+    PlaybackStateRepository playbackStateRepository;
+    @Inject
     CustomObjectMapper objectMapper;
     @Inject
     JwtService jwtService;
@@ -62,6 +67,8 @@ public class UserRequestConsumer {
                 case UserRequest.GetByUsername g -> getByUsername(g);
                 case UserRequest.GetAll f -> getAllPageable(f);
                 case UserRequest.Update u -> update(u);
+                case UserRequest.PlaybackStateGet g -> getPlaybackState(g);
+                case UserRequest.PlaybackStateSave s -> savePlaybackState(s);
             };
 
             LOGGER.infof("Sending response for request: %s", userRequest.requestId());
@@ -225,6 +232,73 @@ public class UserRequestConsumer {
         userRepository.getEntityManager().flush();
 
         return userMapper.toSingle(req.requestId(), user);
+    }
+
+    public UserResponse.PlaybackStateSingle getPlaybackState(UserRequest.PlaybackStateGet req) {
+        var state = playbackStateRepository.findByIdOptional(Long.parseLong(req.userId()));
+        if (state.isEmpty()) {
+            return UserResponse.PlaybackStateSingle.builder()
+                    .requestId(req.requestId())
+                    .userId(req.userId())
+                    .build();
+        }
+        return toPlaybackStateSingle(req.requestId(), req.userId(), state.get());
+    }
+
+    public UserResponse.PlaybackStateSingle savePlaybackState(UserRequest.PlaybackStateSave req) {
+        long userId = Long.parseLong(req.userId());
+        var state = playbackStateRepository.findByIdOptional(userId)
+                .orElseGet(() -> {
+                    var fresh = PlaybackState.builder().userId(userId).build();
+                    playbackStateRepository.persist(fresh);
+                    return fresh;
+                });
+
+        state.setTrackId(req.trackId());
+        state.setPositionMs(req.positionMs() == null ? 0 : req.positionMs());
+        state.setQueue(writeQueue(req.queue()));
+        state.setQueueIndex(req.queueIndex() == null ? 0 : req.queueIndex());
+        state.setRepeatMode(req.repeatMode() == null ? "OFF" : req.repeatMode());
+        state.setShuffle(Boolean.TRUE.equals(req.shuffle()));
+        state.setUpdatedAt(ZonedDateTime.now());
+
+        return toPlaybackStateSingle(req.requestId(), req.userId(), state);
+    }
+
+    private UserResponse.PlaybackStateSingle toPlaybackStateSingle(String requestId, String userId,
+                                                                   PlaybackState state) {
+        return UserResponse.PlaybackStateSingle.builder()
+                .requestId(requestId)
+                .userId(userId)
+                .trackId(state.getTrackId())
+                .positionMs(state.getPositionMs())
+                .queue(readQueue(state.getQueue()))
+                .queueIndex(state.getQueueIndex() == null ? 0 : state.getQueueIndex())
+                .repeatMode(state.getRepeatMode() == null ? "OFF" : state.getRepeatMode())
+                .shuffle(state.isShuffle())
+                .updatedAt(state.getUpdatedAt())
+                .build();
+    }
+
+    private String writeQueue(java.util.List<Long> queue) {
+        try {
+            return objectMapper.writeValueAsString(queue == null ? java.util.List.of() : queue);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Invalid queue", e);
+        }
+    }
+
+    private java.util.List<Long> readQueue(String json) {
+        if (json == null || json.isBlank()) {
+            return java.util.List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<java.util.List<Long>>() {
+            });
+        } catch (Exception e) {
+            LOGGER.warnf("Failed to parse playback queue: %s", e.getMessage());
+            return java.util.List.of();
+        }
     }
 
     private String requestIdOf(UserRequest request, String raw) {

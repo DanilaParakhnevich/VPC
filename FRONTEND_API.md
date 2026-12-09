@@ -8,6 +8,7 @@
 - Все запросы и ответы — `application/json`.
 - Swagger UI: `http://localhost:8080/swagger-ui/index.html`, OpenAPI JSON: `http://localhost:8080/v3/api-docs`.
 - CORS: разрешены любые origin, методы `GET/POST/PUT/DELETE/OPTIONS/PATCH`, любые заголовки, `credentials: true`. Фронт может ходить напрямую с `localhost:5173` и т.п.
+- S3 (SeaweedFS, `http://localhost:8333`) теперь тоже отдаёт CORS-заголовки (`Access-Control-Allow-Origin: *`, все методы/заголовки, preflight `OPTIONS` обрабатывается). Браузер может грузить медиа напрямую в S3 и читать его без проксирования через gateway.
 
 ### Авторизация
 
@@ -352,7 +353,99 @@ DELETE → 200:
 
 ---
 
-## 6. Загрузка аудио/видео и субтитров (S3 presigned URLs)
+## 6. Мои плейлисты и лайки — `/api/me`
+
+Все эндпоинты требуют JWT; пользователь берётся из токена (чужой id в теле не передаётся). Конверты ответов — те же `SINGLE` / `PAGE` / `ERROR` с `entity: "PLAYLIST"`.
+
+Дефолтный плейлист **«Liked Songs»** (`isDefault: true`) создаётся автоматически при первом обращении к списку или лайкам. Удалить его нельзя (400).
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| GET | `/api/me/playlists` | `PAGE` моих плейлистов (без треков, с `trackCount`), дефолтный первым |
+| POST | `/api/me/playlists` | Создать: `{ "title": "...", "description": "...", "imageUrl": "..." }` |
+| GET | `/api/me/playlists/{id}` | Плейлист **со встроенными треками** в порядке воспроизведения |
+| PUT | `/api/me/playlists/{id}` | Partial update: `title`, `description`, `imageUrl` |
+| DELETE | `/api/me/playlists/{id}` | Удалить (дефолтный — 400) |
+| POST | `/api/me/playlists/{id}/tracks` | `{ "trackId": 42, "position": 0 }` — `position` = индекс вставки, без него — в конец; идемпотентно |
+| DELETE | `/api/me/playlists/{id}/tracks/{trackId}` | Убрать трек |
+| PATCH | `/api/me/playlists/{id}/tracks/{trackId}` | `{ "position": 3 }` — перенос на 0-based позицию |
+| GET | `/api/me/likes` | Дефолтный плейлист с треками |
+| PUT | `/api/me/likes/{trackId}` | Лайк (идемпотентно), возвращает дефолтный плейлист |
+| DELETE | `/api/me/likes/{trackId}` | Анлайк (идемпотентно), возвращает дефолтный плейлист |
+
+Поля `PLAYLIST`:
+
+```json
+{
+  "responseType": "SINGLE", "entity": "PLAYLIST", "requestId": "...",
+  "id": 5, "ownerId": 7, "title": "Road trip", "description": null,
+  "imageUrl": null, "isDefault": false, "trackCount": 12,
+  "tracks": [ { "responseType": "SINGLE", "entity": "TRACK", "id": 42, "...": "..." } ],
+  "createdAt": "...", "updatedAt": "...", "responseCode": "OK", "dateTime": "..."
+}
+```
+
+- В списке `GET /api/me/playlists` поле `tracks` пустое — полный состав только у `GET /api/me/playlists/{id}` и `/api/me/likes`.
+- `trackCount` актуален всегда.
+- Чужой плейлист (не ваш) → 404.
+- Изменения позиций/состава возвращают обновлённый плейлист целиком — UI можно перерисовывать без доп. запросов.
+- Позиции хранятся разреженно (шаг 1024), перестановка трека — один UPDATE; перенумерация случается редко и прозрачна для клиента.
+
+---
+
+## 7. Синхронизация воспроизведения (телефон ↔ ПК)
+
+Состояние — «последний писатель побеждает». Очередь хранится как список id треков; метаданные клиент берёт из своего кеша/плейлиста.
+
+### GET /api/me/playback-state
+
+200 — конверт `PLAYBACK_STATE` (**не** `MusicResponse`):
+
+```json
+{
+  "responseType": "PLAYBACK_STATE",
+  "requestId": "...",
+  "userId": "7",
+  "trackId": 42,
+  "positionMs": 15230,
+  "queue": [1, 5, 42, 9],
+  "queueIndex": 2,
+  "repeatMode": "OFF",
+  "shuffle": false,
+  "updatedAt": "2026-12-09T12:30:00.000+03:00",
+  "responseCode": "OK",
+  "dateTime": "..."
+}
+```
+
+Пустое состояние (ещё ничего не сохранялось): `trackId: null`, `positionMs: 0`, `queue: []`.
+
+### PUT /api/me/playback-state
+
+```json
+{
+  "trackId": 42,
+  "positionMs": 15230,
+  "queue": [1, 5, 42, 9],
+  "queueIndex": 2,
+  "repeatMode": "OFF",
+  "shuffle": false
+}
+```
+
+Все поля опциональны; ответ — сохранённый `PLAYBACK_STATE`.
+
+Рекомендуемый протокол на клиенте:
+
+1. При старте — `GET`; есть `trackId` → восстановить очередь, текущий трек и позицию (`currentTime = positionMs / 1000`).
+2. Во время игры — `PUT` раз в 5–10 секунд, а также при смене трека, паузе, stop, закрытии вкладки (`navigator.sendBeacon`/`keepalive`).
+3. `repeatMode`: `OFF | ONE | ALL`.
+
+Субтитры синхронизировать отдельно не нужно: WebVTT привязан к времени медиа, поэтому восстановление `positionMs` автоматически восстанавливает и текст.
+
+---
+
+## 8. Загрузка аудио/видео и субтитров (S3 presigned URLs)
 
 Файлы **не проходят через gateway** — браузер грузит их напрямую в S3 (SeaweedFS). К треку можно прикрепить аудио или видео; субтитры (WebVTT) опциональны — с текстом или без.
 
@@ -401,6 +494,9 @@ await fetch(res.subtitlesUploadUrl, {
 ```
 
 - `Content-Type` входит в подпись URL: любой другой/отсутствующий заголовок → `SignatureDoesNotMatch` (403 от S3). Для аудио отправляйте `audioContentType` из ответа, для субтитров — строго `text/vtt`.
+- **CORS уже настроен на S3-сервере** (`-s3.allowedOrigins=*`): никаких заголовков со стороны фронта добавлять не нужно, cookie/credentials не используйте. `PUT` с заголовком `Content-Type` триггерит preflight `OPTIONS` — сервер отвечает на него сам.
+- Ссылки на S3 **не требуют** `Authorization` — токен JWT нужен только для `/api/*` на gateway. Не пробрасывайте `Authorization` на `localhost:8333`: он попадёт в CORS-preflight и ничего не добавит.
+- Если браузер пишет `Cross-Origin Request Blocked ... CORS request did not succeed` — сначала перезапустите контейнер `seaweedfs` (`docker compose pull seaweedfs && docker compose up -d --force-recreate seaweedfs`), чтобы поднялся образ с поддержкой CORS; потом повторите загрузку.
 - Субтитры ожидаются в формате **WebVTT** (ключ всегда `.vtt`).
 - Ссылки живут 30 минут (`expiresIn` в секундах). Если истекли — запросите новые (ключи при этом будут новые).
 - Ключи уникальны для каждого вызова: неиспользованные ссылки оставляют «осиротевшие» объекты в бакете, очистки нет — запрашивайте ссылки один раз непосредственно перед загрузкой.
@@ -438,12 +534,12 @@ await fetch(res.subtitlesUploadUrl, {
 
 - 404 (`MusicResponse.ErrorResponse`) — трека нет или у трека не загружено аудио/видео (`"message": "Track 1 has no uploaded audio"`).
 - `audioUrl` — ссылка на аудио или видеофайл (тип определяется по расширению ключа); `subtitlesUrl` — `null`, если субтитры не загружены.
-- URL можно отдавать прямо в `<audio src>` / `<video src>` / `<track src>`: S3 поддерживает HTTP Range, поэтому seek работает без проксирования. Ссылки истекают — перезапрашивайте перед долгим воспроизведением/после паузы дольше TTL.
+- URL можно отдавать прямо в `<audio src>` / `<video src>` / `<track src>`: S3 поддерживает HTTP Range (seek работает без проксирования) и CORS-заголовки на `GET`, так что кросс-доменное воспроизведение с `localhost:5173` разрешено. Ссылки истекают — перезапрашивайте перед долгим воспроизведением/после паузы дольше TTL.
 - `DELETE /api/tracks/{id}` удаляет и запись, и её аудио/видео/субтитры из S3 (ошибка удаления медиа только логируется — трек к этому моменту уже удалён).
 
 ---
 
-## 7. Чего пока нет (важно для планирования UI)
+## 9. Чего пока нет (важно для планирования UI)
 
 1. **Загрузка картинок** (обложки коллекций, фото групп/музыкантов, аватары) — эндпоинтов нет. media-service поддерживает тип `PHOTO`, но gateway их не выдаёт. Пока используйте внешние URL (`https://...`) в полях `imageUrl`/`avatarUrl`.
 2. **Замена медиа** — используйте `PUT /api/tracks/{id}/media` (старые объекты удаляются из S3). При замене через обычный `PUT /api/tracks/{id}` старые объекты остаются в бакете.
@@ -451,10 +547,12 @@ await fetch(res.subtitlesUploadUrl, {
 4. **Роли не проверяются** на бэке; `role` в JWT отсутствует (subject — username).
 5. Смена пароля — через `PUT /api/users/{id}` (поля `password` + current token не инвалидируется).
 6. Логаут — только на клиенте (удалить токен); серверного blacklist нет.
+7. Синхронизация воспроизведения — через polling (`PUT` раз в 5–10 с + `GET` при старте), без push/WebSocket и без «активного устройства», как в Spotify Connect. Гонка двух устройств разрешается «последний писатель побеждает».
+8. Плейлисты принадлежат пользователю и проверяют владельца (чужие → 404), но остальные эндпоинты по-прежнему без ролевых ограничений.
 
 ---
 
-## 8. Мини-пример на фронте
+## 10. Мини-пример на фронте
 
 ```ts
 const API = 'http://localhost:8080';
@@ -491,3 +589,58 @@ const page = await api<{ content: any[]; totalElements: number }>(
   '/api/tracks?page=0&size=20&titleLike=deliver',
 );
 ```
+
+---
+
+## 11. Что изменилось и чек-лист фронтенда
+
+### 11.1 Изменения на бэке, на которые нужно отреагировать
+
+| Изменение | Что делать на фронте |
+|-----------|----------------------|
+| Включён CORS на локальном S3 (`http://localhost:8333`) | Грузить медиа в S3 и играть из S3 напрямую из браузера. Убрать любые dev-proxy/обходы CORS, если они были |
+| `PUT /api/tracks/{id}/media` + presigned upload | Реализовать полный цикл загрузки: черновик → `upload-url` → `PUT` в S3 → `PUT media` |
+| Видео и субтитры (`withSubtitles=true`, `text/vtt`) | Плеер должен уметь `<video>` и `<track kind="subtitles">` |
+| Плейлисты и лайки `/api/me/playlists`, `/api/me/likes` | Экран «Мои плейлисты», дефолтный «Liked Songs», лайк на треке |
+| Состояние воспроизведения `/api/me/playback-state` | Синхронизация позиции/очереди между устройствами через polling |
+
+### 11.2 Чек-лист
+
+**Auth и общий слой**
+- [ ] `accessToken` в `localStorage`, каждый `/api/*`-запрос с `Authorization: Bearer`.
+- [ ] Любой `401` → удалить токен и разлогинить (даже если эндпоинт публичный).
+- [ ] `504` от gateway (сервис не ответил за 6 с) — показать ошибку с retry.
+
+**Загрузка медиа**
+- [ ] `POST /api/tracks` → `POST /api/tracks/{id}/upload-url?contentType=...&withSubtitles=...`.
+- [ ] `PUT` файла в S3 с заголовком `Content-Type` **ровно** из `audioContentType` (иначе 403 `SignatureDoesNotMatch`). Без `Authorization` и без `credentials`.
+- [ ] Субтитры — `PUT` с `Content-Type: text/vtt`, тело начинается с `WEBVTT`.
+- [ ] `PUT /api/tracks/{id}/media` с `audioKey`/`subtitleKey`/`duration`. `duration` — из `Audio`/`Video` после загрузки.
+- [ ] Прогресс загрузки: `fetch` не умеет progress — используйте `XMLHttpRequest.upload.onprogress`.
+- [ ] Если ссылка истекла (`expiresIn`) или пришёл 403 — запросите новые URL и повторите (ключи будут новые).
+
+**Плеер**
+- [ ] `GET /api/tracks/{id}/stream-url` → `audioUrl` в `<audio>` или `<video>` (по расширению/`entity`), `subtitlesUrl` в `<track kind="subtitles" srclang="ru">`.
+- [ ] Preflight/CORS на S3 больше не мешает: URL можно ставить в `src` напрямую.
+- [ ] Ссылки живут 30 минут: обновляйте перед долгим воспроизведением и после паузы дольше TTL (при ошибке `media` → перезапросить `stream-url` и восстановить `currentTime`).
+- [ ] Seek работает через HTTP Range — ничего дополнительно проксировать не нужно.
+
+**Плейлисты и лайки**
+- [ ] `GET /api/me/playlists` → сайдбар, дефолтный плейлист первым, `trackCount` в строке.
+- [ ] `POST/PUT/DELETE /api/me/playlists[/{id}]`; у `isDefault` кнопку удаления скрыть/дисейблить (сервер вернёт 400).
+- [ ] `GET /api/me/playlists/{id}` → треки в порядке массива `tracks`.
+- [ ] Добавление: `POST .../tracks` с `position` (индекс вставки) или без — в конец; идемпотентно.
+- [ ] Удаление: `DELETE .../tracks/{trackId}`; перенос: `PATCH .../tracks/{trackId}` с `{ position }` (0-based).
+- [ ] Лайк/анлайк: `PUT/DELETE /api/me/likes/{trackId}` — можно оптимистично обновлять UI, ответ содержит актуальный плейлист.
+- [ ] Чужой плейлист → `404`: обработать как «не найдено», не как ошибку сервера.
+
+**Синхронизация воспроизведения**
+- [ ] При старте приложения — `GET /api/me/playback-state`; при `trackId != null` восстановить очередь (`queue`), текущий трек (`queueIndex`) и позицию (`positionMs / 1000`).
+- [ ] Во время игры — `PUT /api/me/playback-state` раз в 5–10 секунд + на смене трека, паузе, stop, `visibilitychange`/`pagehide` (`navigator.sendBeacon` или `fetch(..., { keepalive: true })`).
+- [ ] `repeatMode: OFF | ONE | ALL`, `shuffle: boolean` — хранить в состоянии плеера и отправлять на сервер.
+- [ ] Конфликт двух устройств — «последний писатель побеждает»; не нужен WebSocket/Connect.
+
+**Ограничения, учитываемые в UI**
+- [ ] Загрузка картинок (обложки, аватары) пока недоступна — только внешние URL.
+- [ ] Роли на бэке не ограничивают доступ — не строить на них безопасность.
+

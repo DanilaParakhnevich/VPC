@@ -33,8 +33,19 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = CollectionRequest.GetAll.class, name = "COLLECTION_GET_ALL"),
         @JsonSubTypes.Type(value = CollectionRequest.Update.class, name = "COLLECTION_UPDATE"),
         @JsonSubTypes.Type(value = CollectionRequest.Delete.class, name = "COLLECTION_DELETE"),
+        @JsonSubTypes.Type(value = PlaylistRequest.Create.class, name = "PLAYLIST_CREATE"),
+        @JsonSubTypes.Type(value = PlaylistRequest.GetById.class, name = "PLAYLIST_GET_BY_ID"),
+        @JsonSubTypes.Type(value = PlaylistRequest.GetByOwner.class, name = "PLAYLIST_GET_BY_OWNER"),
+        @JsonSubTypes.Type(value = PlaylistRequest.Update.class, name = "PLAYLIST_UPDATE"),
+        @JsonSubTypes.Type(value = PlaylistRequest.Delete.class, name = "PLAYLIST_DELETE"),
+        @JsonSubTypes.Type(value = PlaylistRequest.EnsureDefault.class, name = "PLAYLIST_ENSURE_DEFAULT"),
+        @JsonSubTypes.Type(value = PlaylistRequest.Like.class, name = "PLAYLIST_LIKE"),
+        @JsonSubTypes.Type(value = PlaylistRequest.Unlike.class, name = "PLAYLIST_UNLIKE"),
+        @JsonSubTypes.Type(value = PlaylistRequest.AddTrack.class, name = "PLAYLIST_ADD_TRACK"),
+        @JsonSubTypes.Type(value = PlaylistRequest.RemoveTrack.class, name = "PLAYLIST_REMOVE_TRACK"),
+        @JsonSubTypes.Type(value = PlaylistRequest.Reorder.class, name = "PLAYLIST_REORDER"),
 })
-public sealed interface MusicRequest permits BandRequest, TrackRequest, GenreRequest, MusicianRequest, CollectionRequest {
+public sealed interface MusicRequest permits BandRequest, TrackRequest, GenreRequest, MusicianRequest, CollectionRequest, PlaylistRequest {
 
     String requestId();
 

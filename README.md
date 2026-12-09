@@ -36,8 +36,8 @@ React ──HTTP──▶ gateway-service (Spring Boot, JWT)
 | Module | Port | Responsibility |
 |--------|------|----------------|
 | `gateway-service` | 8080 | The only public API: auth, users, music, S3 link issuance |
-| `user-service` | 8082 | Registration, login, profiles, JWT |
-| `music-service` | 8083 | Catalog: bands, musicians, genres, collections, tracks |
+| `user-service` | 8082 | Registration, login, profiles, JWT, cross-device playback state |
+| `music-service` | 8083 | Catalog: bands, musicians, genres, collections, tracks, playlists |
 | `media-service` | 8084 | S3 presigned upload/download, no database of its own |
 | `common-dto` | — | Shared request/response DTOs for Kafka and REST |
 
@@ -60,6 +60,8 @@ There are no seeded users — create the first account via `POST /api/auth/regis
 - Band membership and genres: attach `musicianIds` / `genreIds` on create and update
 - Track upload: create → get presigned URLs → push audio + WebVTT subtitles straight to S3 → attach the keys
 - Streaming: signed URLs for audio and subtitles, seek via Range
+- Per-user playlists with ordered tracks (sparse positions) and a default "Liked Songs" playlist; likes are add/remove on it
+- Cross-device playback state (track, position, queue, shuffle/repeat) — resume on phone or desktop
 - Track deletion also removes its audio and subtitles from S3
 - Health checks on every service, OpenAPI on the gateway
 

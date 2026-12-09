@@ -9,6 +9,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
@@ -79,6 +80,28 @@ public class UserRequestProducer extends RequestReplyClient<UserResponse> {
         return send(UserRequest.Update.builder()
                 .userId(String.valueOf(userId))
                 .updates(updates)
+                .build());
+    }
+
+    public CompletableFuture<UserResponse> getPlaybackState(String userId)
+            throws JsonProcessingException {
+        return send(UserRequest.PlaybackStateGet.builder()
+                .userId(userId)
+                .build());
+    }
+
+    public CompletableFuture<UserResponse> savePlaybackState(String userId, Long trackId, Long positionMs,
+                                                             List<Long> queue, Integer queueIndex,
+                                                             String repeatMode, Boolean shuffle)
+            throws JsonProcessingException {
+        return send(UserRequest.PlaybackStateSave.builder()
+                .userId(userId)
+                .trackId(trackId)
+                .positionMs(positionMs)
+                .queue(queue)
+                .queueIndex(queueIndex)
+                .repeatMode(repeatMode)
+                .shuffle(shuffle)
                 .build());
     }
 

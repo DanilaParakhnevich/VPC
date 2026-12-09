@@ -173,6 +173,7 @@ public class UserController {
         return switch (response) {
             case UserResponse.Single s -> ResponseEntity.status(s.responseCode().getCode()).body(s);
             case UserResponse.Page p -> ResponseEntity.status(p.responseCode().getCode()).body(p);
+            case UserResponse.PlaybackStateSingle ps -> ResponseEntity.status(ps.responseCode().getCode()).body(ps);
             case UserResponse.ErrorResponse e -> ResponseEntity.status(e.responseCode().getCode()).body(e);
         };
     }

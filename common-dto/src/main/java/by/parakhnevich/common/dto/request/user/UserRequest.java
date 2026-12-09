@@ -21,6 +21,8 @@ import java.util.UUID;
         @JsonSubTypes.Type(value = UserRequest.GetByUsername.class, name = "GET_BY_USERNAME"),
         @JsonSubTypes.Type(value = UserRequest.GetAll.class, name = "GET_ALL"),
         @JsonSubTypes.Type(value = UserRequest.Update.class, name = "UPDATE"),
+        @JsonSubTypes.Type(value = UserRequest.PlaybackStateGet.class, name = "PLAYBACK_STATE_GET"),
+        @JsonSubTypes.Type(value = UserRequest.PlaybackStateSave.class, name = "PLAYBACK_STATE_SAVE"),
 })
 public sealed interface UserRequest permits
         UserRequest.Register,
@@ -28,7 +30,9 @@ public sealed interface UserRequest permits
         UserRequest.GetById,
         UserRequest.GetByUsername,
         UserRequest.GetAll,
-        UserRequest.Update {
+        UserRequest.Update,
+        UserRequest.PlaybackStateGet,
+        UserRequest.PlaybackStateSave {
 
     String requestId();
 
@@ -108,6 +112,34 @@ public sealed interface UserRequest permits
         public Update {
             if (requestId == null) requestId = UUID.randomUUID().toString();
             if (dateTime == null) dateTime = ZonedDateTime.now();
+        }
+    }
+
+    @Builder
+    @With
+    record PlaybackStateGet(
+            String requestId,
+            String userId
+    ) implements UserRequest {
+        public PlaybackStateGet {
+            if (requestId == null) requestId = UUID.randomUUID().toString();
+        }
+    }
+
+    @Builder
+    @With
+    record PlaybackStateSave(
+            String requestId,
+            String userId,
+            Long trackId,
+            Long positionMs,
+            java.util.List<Long> queue,
+            Integer queueIndex,
+            String repeatMode,
+            Boolean shuffle
+    ) implements UserRequest {
+        public PlaybackStateSave {
+            if (requestId == null) requestId = UUID.randomUUID().toString();
         }
     }
 }

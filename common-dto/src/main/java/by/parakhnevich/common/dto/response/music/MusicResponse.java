@@ -52,9 +52,10 @@ public sealed interface MusicResponse permits
             @JsonSubTypes.Type(value = MusicResponse.GenreSingle.class, name = "GENRE"),
             @JsonSubTypes.Type(value = MusicResponse.MusicianSingle.class, name = "MUSICIAN"),
             @JsonSubTypes.Type(value = MusicResponse.CollectionSingle.class, name = "COLLECTION"),
+            @JsonSubTypes.Type(value = MusicResponse.PlaylistSingle.class, name = "PLAYLIST"),
             @JsonSubTypes.Type(value = MusicResponse.Deleted.class, name = "DELETED"),
     })
-    sealed interface Single extends MusicResponse permits BandSingle, CollectionSingle, Deleted, GenreSingle, MusicianSingle, TrackSingle {
+    sealed interface Single extends MusicResponse permits BandSingle, CollectionSingle, PlaylistSingle, Deleted, GenreSingle, MusicianSingle, TrackSingle {
 
         @JsonIgnore
         String entity();
@@ -203,6 +204,37 @@ public sealed interface MusicResponse permits
         @Override
         public String entity() {
             return "COLLECTION";
+        }
+    }
+
+    @Builder
+    @With
+    record PlaylistSingle(
+            String requestId,
+            Long id,
+            Long ownerId,
+            String title,
+            String description,
+            String imageUrl,
+            boolean isDefault,
+            long trackCount,
+            List<Single> tracks,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt,
+            ResponseCode responseCode,
+            LocalDateTime dateTime,
+            String responseType
+    ) implements Single {
+        public PlaylistSingle {
+            if (responseCode == null) responseCode = ResponseCode.OK;
+            if (dateTime == null) dateTime = LocalDateTime.now();
+            if (tracks == null) tracks = List.of();
+            if (responseType == null) responseType = "SINGLE";
+        }
+
+        @Override
+        public String entity() {
+            return "PLAYLIST";
         }
     }
 

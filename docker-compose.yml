@@ -28,7 +28,7 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:latest
     container_name: seaweedfs
-    command: server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json
+    command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-s3.allowedOrigins=*"]
     ports:
       - "${SEAWEEDFS_S3_PORT:-8333}:8333" # S3 API
       - "${SEAWEEDFS_MANAGEMENT_PORT:-9333}:9333" # Master

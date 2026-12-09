@@ -17,11 +17,13 @@ import java.util.List;
 @JsonSubTypes({
         @JsonSubTypes.Type(value = UserResponse.Single.class, name = "SINGLE"),
         @JsonSubTypes.Type(value = UserResponse.Page.class, name = "PAGE"),
+        @JsonSubTypes.Type(value = UserResponse.PlaybackStateSingle.class, name = "PLAYBACK_STATE"),
         @JsonSubTypes.Type(value = UserResponse.ErrorResponse.class, name = "ERROR"),
 })
 public sealed interface UserResponse permits
         UserResponse.Single,
         UserResponse.Page,
+        UserResponse.PlaybackStateSingle,
         UserResponse.ErrorResponse {
 
     String requestId();
@@ -88,6 +90,29 @@ public sealed interface UserResponse permits
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = ZonedDateTime.now();
             if (content == null) content = java.util.List.of();
+        }
+    }
+
+    @Builder
+    @With
+    record PlaybackStateSingle(
+            String requestId,
+            String userId,
+            Long trackId,
+            long positionMs,
+            List<Long> queue,
+            int queueIndex,
+            String repeatMode,
+            boolean shuffle,
+            ZonedDateTime updatedAt,
+            ResponseCode responseCode,
+            ZonedDateTime dateTime
+    ) implements UserResponse {
+        public PlaybackStateSingle {
+            if (queue == null) queue = List.of();
+            if (repeatMode == null) repeatMode = "OFF";
+            if (responseCode == null) responseCode = ResponseCode.OK;
+            if (dateTime == null) dateTime = ZonedDateTime.now();
         }
     }
 

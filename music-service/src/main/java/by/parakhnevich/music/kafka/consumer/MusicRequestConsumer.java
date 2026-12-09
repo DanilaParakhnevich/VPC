@@ -38,6 +38,8 @@ public class MusicRequestConsumer {
     @Inject
     TrackService trackService;
     @Inject
+    PlaylistService playlistService;
+    @Inject
     CustomObjectMapper objectMapper;
 
     @Incoming("music-request")
@@ -82,6 +84,19 @@ public class MusicRequestConsumer {
                     case TrackRequest.GetAll getAll -> trackService.getAll(getAll);
                     case TrackRequest.GetById getById -> trackService.getById(getById);
                     case TrackRequest.Update update -> trackService.update(update);
+                };
+                case PlaylistRequest p -> switch (p) {
+                    case PlaylistRequest.Create create -> playlistService.create(create);
+                    case PlaylistRequest.GetById getById -> playlistService.getById(getById);
+                    case PlaylistRequest.GetByOwner getByOwner -> playlistService.getByOwner(getByOwner);
+                    case PlaylistRequest.Update update -> playlistService.update(update);
+                    case PlaylistRequest.Delete delete -> playlistService.delete(delete);
+                    case PlaylistRequest.EnsureDefault ensureDefault -> playlistService.ensureDefault(ensureDefault);
+                    case PlaylistRequest.Like like -> playlistService.like(like);
+                    case PlaylistRequest.Unlike unlike -> playlistService.unlike(unlike);
+                    case PlaylistRequest.AddTrack addTrack -> playlistService.addTrack(addTrack);
+                    case PlaylistRequest.RemoveTrack removeTrack -> playlistService.removeTrack(removeTrack);
+                    case PlaylistRequest.Reorder reorder -> playlistService.reorder(reorder);
                 };
             };
 
