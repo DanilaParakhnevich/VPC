@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Created by agallochum on 2026-12-08
@@ -61,6 +62,12 @@ public class MediaStorageService {
     long ttlMinutes;
     @ConfigProperty(name = "media.s3.public-endpoint", defaultValue = "http://localhost:8333")
     String publicEndpoint;
+    @ConfigProperty(name = "media.s3.public-endpoint.audio", defaultValue = "")
+    String audioPublicEndpoint;
+    @ConfigProperty(name = "media.s3.public-endpoint.video", defaultValue = "")
+    String videoPublicEndpoint;
+    @ConfigProperty(name = "media.s3.public-endpoint.image", defaultValue = "")
+    String imagePublicEndpoint;
     @ConfigProperty(name = "media.s3.region", defaultValue = "us-east-1")
     String region;
     @ConfigProperty(name = "media.s3.access-key", defaultValue = "any")
@@ -68,21 +75,54 @@ public class MediaStorageService {
     @ConfigProperty(name = "media.s3.secret-key", defaultValue = "any")
     String secretKey;
 
-    private S3Presigner presigner;
+    private final Map<String, S3Presigner> presigners = new ConcurrentHashMap<>();
 
     @PostConstruct
-    void initPresigner() {
+    void initPresigners() {
         // presigned URLs are consumed outside the Docker network, so they are signed
-        // against the public endpoint rather than the internal one used by S3Client
-        presigner = S3Presigner.builder()
+        // against public endpoints rather than the internal one used by S3Client
+        presignerFor(publicEndpoint);
+        presignerFor(audioEndpoint());
+        presignerFor(videoEndpoint());
+        presignerFor(imageEndpoint());
+    }
+
+    private String audioEndpoint() {
+        return orDefault(audioPublicEndpoint, publicEndpoint);
+    }
+
+    private String videoEndpoint() {
+        return orDefault(videoPublicEndpoint, publicEndpoint);
+    }
+
+    private String imageEndpoint() {
+        return orDefault(imagePublicEndpoint, publicEndpoint);
+    }
+
+    private String endpointForKey(String key) {
+        if (key.startsWith("video/")) {
+            return videoEndpoint();
+        }
+        if (key.startsWith("photo/") || key.startsWith("image/")) {
+            return imageEndpoint();
+        }
+        return audioEndpoint();
+    }
+
+    private S3Presigner presignerFor(String endpoint) {
+        return presigners.computeIfAbsent(endpoint, e -> S3Presigner.builder()
                 .region(Region.of(region))
-                .endpointOverride(URI.create(publicEndpoint))
+                .endpointOverride(URI.create(e))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(accessKey, secretKey)))
                 .serviceConfiguration(S3Configuration.builder()
                         .pathStyleAccessEnabled(true)
                         .build())
-                .build();
+                .build());
+    }
+
+    private static String orDefault(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     void ensureBucket(@Observes StartupEvent event) {
@@ -147,7 +187,7 @@ public class MediaStorageService {
                 .key(key)
                 .contentType(contentType)
                 .build();
-        var presigned = presigner.presignPutObject(PutObjectPresignRequest.builder()
+        var presigned = presignerFor(endpointForKey(key)).presignPutObject(PutObjectPresignRequest.builder()
                 .signatureDuration(ttl())
                 .putObjectRequest(objectRequest)
                 .build());
@@ -159,7 +199,7 @@ public class MediaStorageService {
                 .bucket(bucket)
                 .key(key)
                 .build();
-        var presigned = presigner.presignGetObject(GetObjectPresignRequest.builder()
+        var presigned = presignerFor(endpointForKey(key)).presignGetObject(GetObjectPresignRequest.builder()
                 .signatureDuration(ttl())
                 .getObjectRequest(objectRequest)
                 .build());

@@ -475,6 +475,8 @@ DELETE → 200:
 
 При `withSubtitles=true` поля `subtitlesKey`/`subtitlesUploadUrl` заполнены.
 
+Хост в ссылках (`localhost:8333` в примерах) задаётся сервером и может отличаться по типам медиа: музыка — `S3_PUBLIC_ENDPOINT_AUDIO`, видео — `S3_PUBLIC_ENDPOINT_VIDEO`, изображения — `S3_PUBLIC_ENDPOINT_IMAGE` (пустой параметр = общий `S3_PUBLIC_ENDPOINT`). Никогда не собирайте URL вручную — берите готовые из ответов.
+
 Ошибки: 404 — трек не найден (тело — `MusicResponse.ErrorResponse`), 504/500 — пустое тело. Ошибка media-сервиса приходит телом `MediaResponse` (`{ requestId, responseCode, urls: [], message }`).
 
 ### Шаг 3. Загрузить файлы напрямую в S3
@@ -496,7 +498,9 @@ await fetch(res.subtitlesUploadUrl, {
 - `Content-Type` входит в подпись URL: любой другой/отсутствующий заголовок → `SignatureDoesNotMatch` (403 от S3). Для аудио отправляйте `audioContentType` из ответа, для субтитров — строго `text/vtt`.
 - **CORS уже настроен на S3-сервере** (`-s3.allowedOrigins=*`): никаких заголовков со стороны фронта добавлять не нужно, cookie/credentials не используйте. `PUT` с заголовком `Content-Type` триггерит preflight `OPTIONS` — сервер отвечает на него сам.
 - Ссылки на S3 **не требуют** `Authorization` — токен JWT нужен только для `/api/*` на gateway. Не пробрасывайте `Authorization` на `localhost:8333`: он попадёт в CORS-preflight и ничего не добавит.
-- Если браузер пишет `Cross-Origin Request Blocked ... CORS request did not succeed` — сначала перезапустите контейнер `seaweedfs` (`docker compose pull seaweedfs && docker compose up -d --force-recreate seaweedfs`), чтобы поднялся образ с поддержкой CORS; потом повторите загрузку.
+- Если браузер пишет `Cross-Origin Request Blocked ... (Reason: CORS request did not succeed)` со статусом `(null)` — **это не CORS, а недоступный хост в URL**. В частности, URL с `localhost:8333` при бэкенде на другом сервере указывает на сам компьютер пользователя, где S3 не слушает. На сервере `S3_PUBLIC_ENDPOINT` должен быть `http://<ip-сервера>:8333` (в `.env`), после смены — пересоздать `media-service`.
+- Если ответ приходит, но без `Access-Control-Allow-Origin` — значит, запущен старый образ SeaweedFS; пересоздайте контейнер (`docker compose pull seaweedfs && docker compose up -d --force-recreate seaweedfs`).
+- `audioUploadUrl`/`subtitlesUploadUrl` — **только для `PUT`-загрузки** (в их подписи есть `content-type`). Для воспроизведения всегда берите URL из `GET /api/tracks/{id}/stream-url` — он подписан под `GET` и подходит для `<audio>/<video>/<track>`. При попытке сыграть upload-URL будет `403 SignatureDoesNotMatch`.
 - Субтитры ожидаются в формате **WebVTT** (ключ всегда `.vtt`).
 - Ссылки живут 30 минут (`expiresIn` в секундах). Если истекли — запросите новые (ключи при этом будут новые).
 - Ключи уникальны для каждого вызова: неиспользованные ссылки оставляют «осиротевшие» объекты в бакете, очистки нет — запрашивайте ссылки один раз непосредственно перед загрузкой.
