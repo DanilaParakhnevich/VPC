@@ -236,8 +236,9 @@ public class TrackController extends BaseMusicController {
             Map<String, Object> updates = new HashMap<>();
             updates.put("trackPathId", dto.getAudioKey());
             updates.put("subtitlePathId", dto.getSubtitleKey());
-            if (dto.getDuration() != null) {
-                updates.put("duration", dto.getDuration());
+            Integer duration = dto.getDuration() != null ? dto.getDuration() : probeDuration(dto.getAudioKey());
+            if (duration != null) {
+                updates.put("duration", duration);
             }
 
             var updated = producer.sendAndReceive(TrackRequest.Update.builder().id(id).updates(updates).build())
@@ -282,6 +283,16 @@ public class TrackController extends BaseMusicController {
         } catch (Exception e) {
             LOGGER.error("Error for deleteTrack(" + id + ")", e);
             return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    private Integer probeDuration(String audioKey) {
+        try {
+            var media = mediaProducer.probeDuration(audioKey).get(brokerTimeout, TimeUnit.SECONDS);
+            return media.durationSeconds() == null ? null : media.durationSeconds().intValue();
+        } catch (Exception e) {
+            LOGGER.warn("Cannot detect duration for " + audioKey, e);
+            return null;
         }
     }
 

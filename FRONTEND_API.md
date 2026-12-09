@@ -322,7 +322,7 @@ Create body:
 }
 ```
 
-`duration` при создании **не передаётся** (и `null` тоже) — длительность выставляется после загрузки файла через `PUT /api/tracks/{id}/media` или обычным `PUT /api/tracks/{id}`.
+`duration` при создании **не передаётся** (и `null` тоже) — после загрузки файла `PUT /api/tracks/{id}/media` сам определит длительность и запишет её в трек.
 
 `trackPathId` можно не передавать — создаётся «черновик» без аудио, файл прикрепляется после загрузки (раздел 8).
 
@@ -519,7 +519,8 @@ await fetch(res.subtitlesUploadUrl, {
 ```
 
 - `audioKey` обязателен; `subtitleKey` можно не передавать или поставить `null` — трек будет без субтитров (прежние субтитры удаляются из S3).
-- `duration` можно посчитать на фронте из `Audio.duration`/`Video.duration`.
+- `duration` можно **не передавать**: после загрузки audioKey сервер сам определит длительность (media-service читает файл из S3 через ffprobe) и обновит `duration` у трека. Если передать — сохранится присланное значение (полезно, если хотите переопределить).
+- `duration` в ответе трека появляется сразу после этого вызова; до него (у черновика) — `0`.
 - Этот же эндпоинт — способ **заменить аудио/видеофайл**: запросите новые ссылки, загрузите файл, вызовите `PUT /{id}/media` ещё раз. Ключи, которые изменились, автоматически удаляются из S3 (старый аудиофайл и/или старые субтитры).
 - Прикрепить ключи можно и через `PUT /api/tracks/{id}` (`trackPathId`/`subtitlePathId`), но тогда старые объекты останутся в бакете.
 
@@ -657,7 +658,7 @@ const page = await api<{ content: any[]; totalElements: number }>(
 - [ ] `POST /api/tracks` → `POST /api/tracks/{id}/upload-url?contentType=...&withSubtitles=...`.
 - [ ] `PUT` файла в S3 с заголовком `Content-Type` **ровно** из `audioContentType` (иначе 403 `SignatureDoesNotMatch`). Без `Authorization` и без `credentials`.
 - [ ] Субтитры — `PUT` с `Content-Type: text/vtt`, тело начинается с `WEBVTT`.
-- [ ] `PUT /api/tracks/{id}/media` с `audioKey`/`subtitleKey`/`duration`. `duration` — из `Audio`/`Video` после загрузки.
+- [ ] `PUT /api/tracks/{id}/media` с `audioKey` (и `subtitleKey`, если есть). `duration` можно не передавать — сервер определит его после загрузки; передавайте только для переопределения.
 - [ ] Прогресс загрузки: `fetch` не умеет progress — используйте `XMLHttpRequest.upload.onprogress`.
 - [ ] Если ссылка истекла (`expiresIn`) или пришёл 403 — запросите новые URL и повторите (ключи будут новые).
 

@@ -65,6 +65,14 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .build());
     }
 
+    public CompletableFuture<MediaResponse> probeDuration(String audioKey)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.PROBE)
+                .audioKey(audioKey)
+                .build());
+    }
+
     public CompletableFuture<MediaResponse> delete(String audioKey, String subtitleKey)
             throws JsonProcessingException {
         return send(MediaRequest.builder()

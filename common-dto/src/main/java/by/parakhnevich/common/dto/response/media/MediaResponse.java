@@ -16,6 +16,7 @@ public record MediaResponse(
         String requestId,
         ResponseCode responseCode,
         List<MediaUrl> urls,
+        Long durationSeconds,
         String message
 ) {
     public MediaResponse {

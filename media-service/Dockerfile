@@ -10,7 +10,7 @@ FROM eclipse-temurin:21-jre-jammy
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+RUN apt-get update && apt-get install -y --no-install-recommends curl ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && addgroup --system --gid 1000 appgroup \
     && adduser --system --uid 1000 appuser \

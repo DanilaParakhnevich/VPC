@@ -64,7 +64,7 @@ There are no seeded users — create the first account via `POST /api/auth/regis
 - Registration/login with JWT (60 days), profile, partial updates
 - CRUD across the whole music hierarchy with pagination and filters
 - Band membership and genres: attach `musicianIds` / `genreIds` on create and update
-- Track upload: create → get presigned URLs → push audio + WebVTT subtitles straight to S3 → attach the keys
+- Track upload: create → get presigned URLs → push audio + WebVTT subtitles straight to S3 → attach the keys (duration is detected server-side with `ffprobe` from the uploaded file; the media-service image installs `ffmpeg`)
 - Streaming: signed URLs for audio and subtitles, seek via Range
 - Per-user playlists with ordered tracks (sparse positions) and a default "Liked Songs" playlist; likes are add/remove on it
 - Cross-device playback state (track, position, queue, shuffle/repeat) — resume on phone or desktop

@@ -35,11 +35,16 @@ public class MediaRequestConsumer {
         try {
             request = objectMapper.readValue(requestStr, MediaRequest.class);
 
+            Long durationSeconds = null;
             var urls = switch (request.operation()) {
                 case CREATE_UPLOAD -> storageService.createUploadUrls(request);
                 case CREATE_DOWNLOAD -> storageService.createDownloadUrls(request);
                 case DELETE -> {
                     storageService.delete(request);
+                    yield java.util.List.<MediaResponse.MediaUrl>of();
+                }
+                case PROBE -> {
+                    durationSeconds = storageService.probeDuration(request.audioKey());
                     yield java.util.List.<MediaResponse.MediaUrl>of();
                 }
             };
@@ -48,6 +53,7 @@ public class MediaRequestConsumer {
             emitter.send(objectMapper.writeValueAsString(MediaResponse.builder()
                     .requestId(request.requestId())
                     .urls(urls)
+                    .durationSeconds(durationSeconds)
                     .build()));
         } catch (BadRequestException e) {
             LOGGER.warn(e.getMessage());

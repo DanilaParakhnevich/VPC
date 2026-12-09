@@ -19,6 +19,7 @@ public class TrackMediaRequestDto {
             example = "music/1/7d1c9a44-....vtt", nullable = true)
     private String subtitleKey;
 
-    @Schema(description = "Duration in seconds", example = "825")
+    @Schema(description = "Duration in seconds; omit to let the server detect it from the uploaded file",
+            example = "825", nullable = true)
     private Integer duration;
 }

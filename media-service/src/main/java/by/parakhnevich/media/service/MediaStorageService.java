@@ -24,6 +24,8 @@ import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignReques
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +33,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Created by agallochum on 2026-12-08
@@ -61,6 +64,10 @@ public class MediaStorageService {
     String bucket;
     @ConfigProperty(name = "media.s3.presign-ttl-minutes", defaultValue = "30")
     long ttlMinutes;
+    @ConfigProperty(name = "media.s3.internal-endpoint", defaultValue = "http://seaweedfs:8333")
+    String internalEndpoint;
+    @ConfigProperty(name = "media.probe.ffprobe-path", defaultValue = "ffprobe")
+    String ffprobePath;
     @ConfigProperty(name = "media.s3.public-endpoint", defaultValue = "http://localhost:8333")
     String publicEndpoint;
     // Quarkus treats an empty config value as absent, so overrides are Optional.
@@ -84,6 +91,7 @@ public class MediaStorageService {
         // presigned URLs are consumed outside the Docker network, so they are signed
         // against public endpoints rather than the internal one used by S3Client
         presignerFor(publicEndpoint);
+        presignerFor(internalEndpoint);
         presignerFor(audioEndpoint());
         presignerFor(videoEndpoint());
         presignerFor(imageEndpoint());
@@ -197,15 +205,59 @@ public class MediaStorageService {
     }
 
     private MediaResponse.MediaUrl presignGet(String key, MediaUrlType type) {
+        return toUrl(key, presignGetUrl(key, endpointForKey(key)).toString(), type);
+    }
+
+    private URL presignGetUrl(String key, String endpoint) {
         var objectRequest = GetObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
                 .build();
-        var presigned = presignerFor(endpointForKey(key)).presignGetObject(GetObjectPresignRequest.builder()
+        return presignerFor(endpoint).presignGetObject(GetObjectPresignRequest.builder()
                 .signatureDuration(ttl())
                 .getObjectRequest(objectRequest)
-                .build());
-        return toUrl(key, presigned.url().toString(), type);
+                .build()).url();
+    }
+
+    /**
+     * Reads the duration of an uploaded S3 object with ffprobe (the file is not downloaded fully,
+     * ffprobe streams it over the internal endpoint). Returns null if the object is unreadable
+     * or its duration cannot be determined.
+     */
+    public Long probeDuration(String key) {
+        if (key == null || key.isBlank()) {
+            throw new BadRequestException("audioKey is required");
+        }
+        Process process = null;
+        try {
+            process = new ProcessBuilder(
+                    ffprobePath,
+                    "-v", "error",
+                    "-rw_timeout", "3000000",
+                    "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1",
+                    presignGetUrl(key, internalEndpoint).toString())
+                    .redirectErrorStream(true)
+                    .start();
+            if (!process.waitFor(4, TimeUnit.SECONDS)) {
+                LOGGER.warnf("ffprobe timed out for %s", key);
+                return null;
+            }
+            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            if (process.exitValue() != 0 || output.isEmpty()) {
+                LOGGER.warnf("ffprobe failed for %s: %s", key, output);
+                return null;
+            }
+            long seconds = Math.round(Double.parseDouble(output));
+            return seconds > 0 ? seconds : null;
+        } catch (Exception e) {
+            LOGGER.warnf(e, "Cannot probe duration for %s", key);
+            return null;
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
     }
 
     private MediaResponse.MediaUrl toUrl(String key, String url, MediaUrlType type) {

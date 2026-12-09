@@ -27,7 +27,8 @@ public record MediaRequest(
     public enum Operation {
         CREATE_UPLOAD,
         CREATE_DOWNLOAD,
-        DELETE
+        DELETE,
+        PROBE
     }
 
     public enum MediaKind {
