@@ -247,12 +247,8 @@ public class UserRequestConsumer {
 
     public UserResponse.PlaybackStateSingle savePlaybackState(UserRequest.PlaybackStateSave req) {
         long userId = Long.parseLong(req.userId());
-        var state = playbackStateRepository.findByIdOptional(userId)
-                .orElseGet(() -> {
-                    var fresh = PlaybackState.builder().userId(userId).build();
-                    playbackStateRepository.persist(fresh);
-                    return fresh;
-                });
+        var existing = playbackStateRepository.findByIdOptional(userId);
+        var state = existing.orElseGet(() -> PlaybackState.builder().userId(userId).build());
 
         state.setTrackId(req.trackId());
         state.setPositionMs(req.positionMs() == null ? 0 : req.positionMs());
@@ -261,6 +257,10 @@ public class UserRequestConsumer {
         state.setRepeatMode(req.repeatMode() == null ? "OFF" : req.repeatMode());
         state.setShuffle(Boolean.TRUE.equals(req.shuffle()));
         state.setUpdatedAt(ZonedDateTime.now());
+
+        if (existing.isEmpty()) {
+            playbackStateRepository.persist(state);
+        }
 
         return toPlaybackStateSingle(req.requestId(), req.userId(), state);
     }
