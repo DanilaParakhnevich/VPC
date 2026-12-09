@@ -99,20 +99,25 @@ public class MediaStorageService {
         var contentType = request.contentType() == null || request.contentType().isBlank()
                 ? "application/octet-stream"
                 : request.contentType();
+        var withSubtitles = Boolean.TRUE.equals(request.withSubtitles());
 
         return switch (request.kind()) {
-            case MUSIC -> List.of(
-                    presignPut(prefix + UUID.randomUUID() + "." + extension(contentType), contentType, MediaUrlType.AUDIO),
-                    // subtitles are mandatory for music (lyrics in VTT/LRC)
-                    presignPut(prefix + UUID.randomUUID() + ".vtt", "text/vtt", MediaUrlType.SUBTITLE)
-            );
-            case VIDEO -> List.of(
-                    presignPut(prefix + UUID.randomUUID() + "." + extension(contentType), contentType, MediaUrlType.VIDEO)
-            );
+            case MUSIC -> uploadUrls(prefix, contentType, MediaUrlType.AUDIO, withSubtitles);
+            case VIDEO -> uploadUrls(prefix, contentType, MediaUrlType.VIDEO, withSubtitles);
             case PHOTO -> List.of(
                     presignPut(prefix + UUID.randomUUID() + "." + extension(contentType), contentType, MediaUrlType.PHOTO)
             );
         };
+    }
+
+    private List<MediaResponse.MediaUrl> uploadUrls(String prefix, String contentType,
+                                                    MediaUrlType primaryType, boolean withSubtitles) {
+        List<MediaResponse.MediaUrl> urls = new ArrayList<>();
+        urls.add(presignPut(prefix + UUID.randomUUID() + "." + extension(contentType), contentType, primaryType));
+        if (withSubtitles) {
+            urls.add(presignPut(prefix + UUID.randomUUID() + ".vtt", "text/vtt", MediaUrlType.SUBTITLE));
+        }
+        return urls;
     }
 
     public List<MediaResponse.MediaUrl> createDownloadUrls(MediaRequest request) {
@@ -121,7 +126,7 @@ public class MediaStorageService {
         }
 
         List<MediaResponse.MediaUrl> urls = new ArrayList<>();
-        urls.add(presignGet(request.audioKey(), MediaUrlType.AUDIO));
+        urls.add(presignGet(request.audioKey(), typeForKey(request.audioKey())));
         if (request.subtitleKey() != null && !request.subtitleKey().isBlank()) {
             urls.add(presignGet(request.subtitleKey(), MediaUrlType.SUBTITLE));
         }
@@ -182,6 +187,13 @@ public class MediaStorageService {
 
     private String extension(String contentType) {
         return EXTENSIONS.getOrDefault(contentType.split(";")[0].trim().toLowerCase(), "bin");
+    }
+
+    private MediaUrlType typeForKey(String key) {
+        var lower = key.toLowerCase();
+        return lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mov") || lower.endsWith(".mkv")
+                ? MediaUrlType.VIDEO
+                : MediaUrlType.AUDIO;
     }
 
     private Duration ttl() {

@@ -32,13 +32,17 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
         complete(payload);
     }
 
-    public CompletableFuture<MediaResponse> createUploadUrls(Long objectId, String contentType)
+    public CompletableFuture<MediaResponse> createUploadUrls(Long objectId, String contentType,
+                                                             boolean withSubtitles)
             throws JsonProcessingException {
         return send(MediaRequest.builder()
                 .operation(MediaRequest.Operation.CREATE_UPLOAD)
-                .kind(MediaRequest.MediaKind.MUSIC)
+                .kind(contentType != null && contentType.toLowerCase().startsWith("video/")
+                        ? MediaRequest.MediaKind.VIDEO
+                        : MediaRequest.MediaKind.MUSIC)
                 .objectId(String.valueOf(objectId))
                 .contentType(contentType)
+                .withSubtitles(withSubtitles)
                 .build());
     }
 

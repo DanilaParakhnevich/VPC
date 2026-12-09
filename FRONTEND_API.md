@@ -306,8 +306,9 @@ Body:
 | GET | `/api/tracks?page&size&titleLike&bandId&genreId&musicianId` | Страница |
 | PUT | `/api/tracks/{id}` | Partial update |
 | DELETE | `/api/tracks/{id}` | Удалить (аудио и субтитры удаляются из S3) |
-| POST | `/api/tracks/{id}/upload-url?contentType=audio/mpeg` | Presigned URL на загрузку аудио+субтитров в S3 |
-| GET | `/api/tracks/{id}/stream-url` | Presigned URL на стриминг аудио+субтитров |
+| POST | `/api/tracks/{id}/upload-url?contentType=audio/mpeg&withSubtitles=false` | Presigned URL на загрузку аудио (`audio/*`) или видео (`video/*`); субтитры — по флагу |
+| PUT | `/api/tracks/{id}/media` | Прикрепить/заменить медиа после загрузки (старые файлы удаляются из S3) |
+| GET | `/api/tracks/{id}/stream-url` | Presigned URL на стриминг медиа (+ субтитры, если загружены) |
 
 Create body:
 
@@ -351,9 +352,9 @@ DELETE → 200:
 
 ---
 
-## 6. Загрузка аудио и субтитров (S3 presigned URLs)
+## 6. Загрузка аудио/видео и субтитров (S3 presigned URLs)
 
-Файлы **не проходят через gateway** — браузер грузит их напрямую в S3 (SeaweedFS). Субтитры обязательны: вместе с аудио всегда выдаётся пара ссылок.
+Файлы **не проходят через gateway** — браузер грузит их напрямую в S3 (SeaweedFS). К треку можно прикрепить аудио или видео; субтитры (WebVTT) опциональны — с текстом или без.
 
 ### Шаг 1. Создать трек-черновик
 
@@ -361,9 +362,10 @@ DELETE → 200:
 
 ### Шаг 2. Получить ссылки
 
-`POST /api/tracks/{id}/upload-url?contentType=audio/mpeg`
+`POST /api/tracks/{id}/upload-url?contentType=audio/mpeg&withSubtitles=false`
 
-`contentType` — MIME загружаемого аудио; по умолчанию `audio/mpeg`. Поддерживаются: `audio/mpeg` (mp3), `audio/mp4` (m4a), `audio/flac`, `audio/x-flac`, `audio/wav`, `audio/ogg`; неизвестный тип → расширение `.bin`.
+- `contentType` — MIME загружаемого файла. Аудио: `audio/mpeg` (mp3), `audio/mp4` (m4a), `audio/flac`, `audio/x-flac`, `audio/wav`, `audio/ogg`. Видео: `video/mp4`, `video/webm`. По префиксу `video/` выбирается медиа-тип VIDEO, иначе MUSIC; неизвестный тип → расширение `.bin`.
+- `withSubtitles=true` — дополнительно выдаётся пара ссылок на субтитры (`.vtt`, строго `text/vtt`). Работает и для аудио, и для видео. По умолчанию `false` — загрузка без текста.
 
 200 (обычный JSON, **без** конверта `responseType`):
 
@@ -372,11 +374,13 @@ DELETE → 200:
   "audioKey": "music/1/5b0f3e2a-....mp3",
   "audioUploadUrl": "http://localhost:8333/media/music/1/5b0f3e2a-....mp3?X-Amz-Algorithm=...",
   "audioContentType": "audio/mpeg",
-  "subtitlesKey": "music/1/7d1c9a44-....vtt",
-  "subtitlesUploadUrl": "http://localhost:8333/media/music/1/7d1c9a44-....vtt?X-Amz-Algorithm=...",
+  "subtitlesKey": null,
+  "subtitlesUploadUrl": null,
   "expiresIn": 1800
 }
 ```
+
+При `withSubtitles=true` поля `subtitlesKey`/`subtitlesUploadUrl` заполнены.
 
 Ошибки: 404 — трек не найден (тело — `MusicResponse.ErrorResponse`), 504/500 — пустое тело. Ошибка media-сервиса приходит телом `MediaResponse` (`{ requestId, responseCode, urls: [], message }`).
 
@@ -401,19 +405,22 @@ await fetch(res.subtitlesUploadUrl, {
 - Ссылки живут 30 минут (`expiresIn` в секундах). Если истекли — запросите новые (ключи при этом будут новые).
 - Ключи уникальны для каждого вызова: неиспользованные ссылки оставляют «осиротевшие» объекты в бакете, очистки нет — запрашивайте ссылки один раз непосредственно перед загрузкой.
 
-### Шаг 4. Прикрепить ключи к треку
+### Шаг 4. Прикрепить файлы к треку
 
-`PUT /api/tracks/{id}`:
+`PUT /api/tracks/{id}/media`:
 
 ```json
 {
-  "trackPathId": "music/1/5b0f3e2a-....mp3",
-  "subtitlePathId": "music/1/7d1c9a44-....vtt",
+  "audioKey": "music/1/5b0f3e2a-....mp3",
+  "subtitleKey": "music/1/7d1c9a44-....vtt",
   "duration": 825
 }
 ```
 
-`duration` можно посчитать на фронте из `Audio.duration`.
+- `audioKey` обязателен; `subtitleKey` можно не передавать или поставить `null` — трек будет без субтитров (прежние субтитры удаляются из S3).
+- `duration` можно посчитать на фронте из `Audio.duration`/`Video.duration`.
+- Этот же эндпоинт — способ **заменить аудио/видеофайл**: запросите новые ссылки, загрузите файл, вызовите `PUT /{id}/media` ещё раз. Ключи, которые изменились, автоматически удаляются из S3 (старый аудиофайл и/или старые субтитры).
+- Прикрепить ключи можно и через `PUT /api/tracks/{id}` (`trackPathId`/`subtitlePathId`), но тогда старые объекты останутся в бакете.
 
 ### Стриминг
 
@@ -429,17 +436,17 @@ await fetch(res.subtitlesUploadUrl, {
 }
 ```
 
-- 404 (`MusicResponse.ErrorResponse`) — трека нет или у трека не загружено аудио (`"message": "Track 1 has no uploaded audio"`).
-- `subtitlesUrl` может быть `null`, если субтитры не загружены.
-- URL можно отдавать прямо в `<audio src>` / `<track src>`: S3 поддерживает HTTP Range, поэтому seek работает без проксирования. Ссылки истекают — перезапрашивайте перед долгим воспроизведением/после паузы дольше TTL.
-- `DELETE /api/tracks/{id}` удаляет и запись, и её аудио/субтитры из S3 (ошибка удаления медиа только логируется — трек к этому моменту уже удалён).
+- 404 (`MusicResponse.ErrorResponse`) — трека нет или у трека не загружено аудио/видео (`"message": "Track 1 has no uploaded audio"`).
+- `audioUrl` — ссылка на аудио или видеофайл (тип определяется по расширению ключа); `subtitlesUrl` — `null`, если субтитры не загружены.
+- URL можно отдавать прямо в `<audio src>` / `<video src>` / `<track src>`: S3 поддерживает HTTP Range, поэтому seek работает без проксирования. Ссылки истекают — перезапрашивайте перед долгим воспроизведением/после паузы дольше TTL.
+- `DELETE /api/tracks/{id}` удаляет и запись, и её аудио/видео/субтитры из S3 (ошибка удаления медиа только логируется — трек к этому моменту уже удалён).
 
 ---
 
 ## 7. Чего пока нет (важно для планирования UI)
 
 1. **Загрузка картинок** (обложки коллекций, фото групп/музыкантов, аватары) — эндпоинтов нет. media-service поддерживает тип `PHOTO`, но gateway их не выдаёт. Пока используйте внешние URL (`https://...`) в полях `imageUrl`/`avatarUrl`.
-2. **Замена медиа** — `PUT /api/tracks/{id}` с новыми `trackPathId`/`subtitlePathId` оставляет старые объекты в S3 (очистка есть только при удалении трека).
+2. **Замена медиа** — используйте `PUT /api/tracks/{id}/media` (старые объекты удаляются из S3). При замене через обычный `PUT /api/tracks/{id}` старые объекты остаются в бакете.
 3. **Сортировки** в списках нет, только фильтры + пагинация.
 4. **Роли не проверяются** на бэке; `role` в JWT отсутствует (subject — username).
 5. Смена пароля — через `PUT /api/users/{id}` (поля `password` + current token не инвалидируется).

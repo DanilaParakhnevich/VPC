@@ -8,7 +8,7 @@ Backend for a music, video streaming platform: users with JWT auth, a catalog of
 - **Files never flow through services.** The browser uploads and reads audio directly from S3 (SeaweedFS) via presigned URLs — the gateway only signs links, it never proxies megabytes.
 - **Services are decoupled.** The gateway talks to them over Kafka (request/reply); services know nothing about each other and scale independently.
 - **Streaming with seek.** Presigned GET + native HTTP Range support in S3: seeking works without any proxying.
-- **Ready for video and photo.** The media layer is typed by kind (`MUSIC` / `VIDEO` / `PHOTO`); for music, subtitles are mandatory and issued as a pair with the audio.
+- **Ready for video and photo.** The media layer is typed by kind (`MUSIC` / `VIDEO` / `PHOTO`); audio and video can be uploaded with or without WebVTT subtitles. Replacing a track's file through `PUT /api/tracks/{id}/media` cleans up the old S3 objects.
 
 ## Architecture
 

@@ -4,6 +4,7 @@ import by.parakhnevich.common.dto.request.music.TrackRequest;
 import by.parakhnevich.common.dto.response.media.MediaResponse;
 import by.parakhnevich.common.dto.response.music.MusicResponse;
 import by.parakhnevich.gateway.domain.dto.request.music.track.CreateTrackRequestDto;
+import by.parakhnevich.gateway.domain.dto.request.music.track.TrackMediaRequestDto;
 import by.parakhnevich.gateway.domain.dto.request.music.track.UpdateTrackRequestDto;
 import by.parakhnevich.gateway.kafka.producer.MediaRequestProducer;
 import by.parakhnevich.gateway.kafka.producer.MusicRequestProducer;
@@ -19,7 +20,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -94,7 +97,8 @@ public class TrackController extends BaseMusicController {
         return execute("updateTrack(" + id + ")", () -> producer.sendAndReceive(req));
     }
 
-    @Operation(summary = "Issue presigned S3 URL to upload track audio and its subtitles")
+    @Operation(summary = "Issue presigned S3 URL to upload track audio or video, optionally with subtitles",
+            description = "Use contentType=video/* to attach a video file. Subtitles are issued only when withSubtitles=true")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Upload URLs issued"),
             @ApiResponse(responseCode = "404", description = "Track not found", content = @Content),
@@ -104,8 +108,10 @@ public class TrackController extends BaseMusicController {
     @PostMapping("/{id}/upload-url")
     public ResponseEntity<?> getUploadUrls(
             @PathVariable Long id,
-            @Parameter(description = "Audio MIME type", example = "audio/mpeg")
-            @RequestParam(defaultValue = "audio/mpeg") String contentType) {
+            @Parameter(description = "Media MIME type (audio/* or video/*)", example = "audio/mpeg")
+            @RequestParam(defaultValue = "audio/mpeg") String contentType,
+            @Parameter(description = "Also issue a subtitle (.vtt) upload URL", example = "false")
+            @RequestParam(defaultValue = "false") boolean withSubtitles) {
         try {
             var trackResponse = producer.sendAndReceive(TrackRequest.GetById.builder().id(id).build())
                     .get(brokerTimeout, TimeUnit.SECONDS);
@@ -113,16 +119,18 @@ public class TrackController extends BaseMusicController {
                 return toResponse(trackResponse);
             }
 
-            var media = mediaProducer.createUploadUrls(id, contentType)
+            var media = mediaProducer.createUploadUrls(id, contentType, withSubtitles)
                     .get(brokerTimeout, TimeUnit.SECONDS);
             if (!media.isSuccess()) {
                 return ResponseEntity.status(media.responseCode().getCode()).body(media);
             }
 
-            var audio = find(media, MediaResponse.MediaUrlType.AUDIO);
+            var primary = primary(media);
             var subtitles = find(media, MediaResponse.MediaUrlType.SUBTITLE);
-            return ResponseEntity.ok(new UploadUrls(audio.key(), audio.url(), contentType,
-                    subtitles.key(), subtitles.url(), audio.expiresIn()));
+            return ResponseEntity.ok(new UploadUrls(primary.key(), primary.url(), contentType,
+                    subtitles == null ? null : subtitles.key(),
+                    subtitles == null ? null : subtitles.url(),
+                    primary.expiresIn()));
         } catch (Exception e) {
             return mediaFailure("uploadUrl(" + id + ")", e);
         }
@@ -160,12 +168,12 @@ public class TrackController extends BaseMusicController {
                 return ResponseEntity.status(media.responseCode().getCode()).body(media);
             }
 
-            var audio = find(media, MediaResponse.MediaUrlType.AUDIO);
+            var primary = primary(media);
             var subtitles = find(media, MediaResponse.MediaUrlType.SUBTITLE);
             return ResponseEntity.ok(new StreamUrls(
-                    audio == null ? null : audio.url(),
+                    primary == null ? null : primary.url(),
                     subtitles == null ? null : subtitles.url(),
-                    audio == null ? 0 : audio.expiresIn()));
+                    primary == null ? 0 : primary.expiresIn()));
         } catch (Exception e) {
             return mediaFailure("streamUrl(" + id + ")", e);
         }
@@ -176,6 +184,11 @@ public class TrackController extends BaseMusicController {
                 .filter(url -> url.type() == type)
                 .findFirst()
                 .orElse(null);
+    }
+
+    private static MediaResponse.MediaUrl primary(MediaResponse response) {
+        var audio = find(response, MediaResponse.MediaUrlType.AUDIO);
+        return audio != null ? audio : find(response, MediaResponse.MediaUrlType.VIDEO);
     }
 
     private ResponseEntity<?> mediaFailure(String operation, Exception e) {
@@ -189,6 +202,60 @@ public class TrackController extends BaseMusicController {
 
     public record UploadUrls(String audioKey, String audioUploadUrl, String audioContentType,
                              String subtitlesKey, String subtitlesUploadUrl, long expiresIn) {
+    }
+
+    @Operation(summary = "Attach or replace track media",
+            description = "Sets uploaded audio/video keys (subtitleKey null removes subtitles) "
+                    + "and deletes the replaced files from S3")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Media attached",
+                    content = @Content(schema = @Schema(implementation = MusicResponse.TrackSingle.class))),
+            @ApiResponse(responseCode = "400", description = "audioKey is missing"),
+            @ApiResponse(responseCode = "404", description = "Track not found", content = @Content),
+            @ApiResponse(responseCode = "504", description = "Service timeout", content = @Content),
+            @ApiResponse(responseCode = "500", description = "Internal error", content = @Content)
+    })
+    @PutMapping("/{id}/media")
+    public ResponseEntity<? extends MusicResponse> setMedia(
+            @PathVariable Long id,
+            @RequestBody TrackMediaRequestDto dto) {
+        try {
+            var current = producer.sendAndReceive(TrackRequest.GetById.builder().id(id).build())
+                    .get(brokerTimeout, TimeUnit.SECONDS);
+            if (!(current instanceof MusicResponse.TrackSingle track)) {
+                return toResponse(current);
+            }
+            if (dto.getAudioKey() == null || dto.getAudioKey().isBlank()) {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                        .body(MusicResponse.ErrorResponse.builder()
+                                .requestId(track.requestId())
+                                .responseCode(MusicResponse.ResponseCode.BAD_REQUEST)
+                                .message("audioKey is required")
+                                .build());
+            }
+
+            Map<String, Object> updates = new HashMap<>();
+            updates.put("trackPathId", dto.getAudioKey());
+            updates.put("subtitlePathId", dto.getSubtitleKey());
+            if (dto.getDuration() != null) {
+                updates.put("duration", dto.getDuration());
+            }
+
+            var updated = producer.sendAndReceive(TrackRequest.Update.builder().id(id).updates(updates).build())
+                    .get(brokerTimeout, TimeUnit.SECONDS);
+            if (updated.isSuccess()) {
+                deleteMedia(
+                        Objects.equals(track.trackPathId(), dto.getAudioKey()) ? null : track.trackPathId(),
+                        Objects.equals(track.subtitlePathId(), dto.getSubtitleKey()) ? null : track.subtitlePathId());
+            }
+            return toResponse(updated);
+        } catch (TimeoutException e) {
+            LOGGER.error("Timeout for setTrackMedia(" + id + ")", e);
+            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
+        } catch (Exception e) {
+            LOGGER.error("Error for setTrackMedia(" + id + ")", e);
+            return ResponseEntity.internalServerError().build();
+        }
     }
 
     public record StreamUrls(String audioUrl, String subtitlesUrl, long expiresIn) {

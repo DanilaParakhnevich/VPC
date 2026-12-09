@@ -96,8 +96,8 @@ public class TrackService {
 
         var u = req.updates();
         if (u.get("title") instanceof String title) track.setTitle(title);
-        if (u.get("trackPathId") instanceof String path) track.setTrackPathId(path);
-        if (u.get("subtitlePathId") instanceof String path) track.setSubtitlePathId(path);
+        if (u.containsKey("trackPathId")) track.setTrackPathId(asString(u.get("trackPathId")));
+        if (u.containsKey("subtitlePathId")) track.setSubtitlePathId(asString(u.get("subtitlePathId")));
         if (u.get("duration") instanceof Number dur) track.setDuration(dur.intValue());
         if (u.get("bandIds") instanceof List<?> bandIds)
             track.setBands(bandRepository.list("id in ?1", bandIds));
@@ -107,6 +107,10 @@ public class TrackService {
             track.setCollections(collectionRepository.list("id in ?1", collectionIds));
 
         return trackMapper.toSingle(req.requestId(), track);
+    }
+
+    private static String asString(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     @Transactional

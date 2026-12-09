@@ -17,7 +17,8 @@ public record MediaRequest(
         String objectId,
         String contentType,
         String audioKey,
-        String subtitleKey
+        String subtitleKey,
+        Boolean withSubtitles
 ) {
     public MediaRequest {
         if (requestId == null) requestId = UUID.randomUUID().toString();
