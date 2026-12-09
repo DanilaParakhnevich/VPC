@@ -19,7 +19,6 @@ public sealed interface TrackRequest extends MusicRequest permits
             String requestId,
             String title,
             String trackPathId,
-            Integer duration,
             List<Long> bandIds,
             List<Long> albumIds,
             List<Long> genreIds,

@@ -36,7 +36,6 @@ public class TrackService {
         var track = Track.builder()
                 .title(req.title())
                 .trackPathId(req.trackPathId())
-                .duration(req.duration())
                 .bands(req.bandIds() == null ? List.of() : bandRepository.list("id in ?1", req.bandIds()))
                 .genres(req.genreIds() == null ? List.of() : genreRepository.list("id in ?1", req.genreIds()))
                 .collections(req.collectionIds() == null ? List.of() : collectionRepository.list("id in ?1", req.collectionIds()))

@@ -54,7 +54,6 @@ public class TrackController extends BaseMusicController {
         var req = TrackRequest.Create.builder()
                 .title(dto.getTitle())
                 .trackPathId(dto.getTrackPathId())
-                .duration(dto.getDuration())
                 .bandIds(dto.getBandIds())
                 .collectionIds(dto.getCollectionIds())
                 .genreIds(dto.getGenreIds())

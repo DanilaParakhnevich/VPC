@@ -46,6 +46,16 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .build());
     }
 
+    public CompletableFuture<MediaResponse> createPhotoUploadUrl(Long objectId, String contentType)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.CREATE_UPLOAD)
+                .kind(MediaRequest.MediaKind.PHOTO)
+                .objectId(String.valueOf(objectId))
+                .contentType(contentType)
+                .build());
+    }
+
     public CompletableFuture<MediaResponse> createDownloadUrls(String audioKey, String subtitleKey)
             throws JsonProcessingException {
         return send(MediaRequest.builder()

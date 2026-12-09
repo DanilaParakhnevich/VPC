@@ -32,6 +32,7 @@ public record MediaResponse(
     public record MediaUrl(
             String key,
             String url,
+            String publicUrl,
             MediaUrlType type,
             long expiresIn
     ) {

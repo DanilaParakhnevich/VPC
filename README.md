@@ -55,6 +55,8 @@ docker compose up --build
 
 URL hosts are configurable per media kind: `S3_PUBLIC_ENDPOINT` is the fallback, and `S3_PUBLIC_ENDPOINT_AUDIO` / `S3_PUBLIC_ENDPOINT_VIDEO` / `S3_PUBLIC_ENDPOINT_IMAGE` override it for `music/`, `video/` and `photo/` object keys (empty = fallback). Presigned links are signed with the endpoint the browser will actually open them at.
 
+Photos (`photo/` keys, uploaded via `POST /api/media/photos/upload-url`) get a permanent `publicUrl` instead of a presigned one. `seaweedfs/s3.json` contains an extra anonymous identity with `Read:media/photo/*`, so these URLs work in `<img src>` without credentials; audio and video stay private. After editing `s3.json`, recreate `seaweedfs` (`docker compose up -d --force-recreate seaweedfs`).
+
 There are no seeded users — create the first account via `POST /api/auth/register`.
 
 ## What works today
@@ -67,11 +69,12 @@ There are no seeded users — create the first account via `POST /api/auth/regis
 - Per-user playlists with ordered tracks (sparse positions) and a default "Liked Songs" playlist; likes are add/remove on it
 - Cross-device playback state (track, position, queue, shuffle/repeat) — resume on phone or desktop
 - Track deletion also removes its audio and subtitles from S3
+- Image uploads for avatars, bands, musicians, playlists and collections: presigned `PUT` + permanent anonymous-read `publicUrl`
 - Health checks on every service, OpenAPI on the gateway
 
 ## Not there yet
 
-- Image uploads (covers, avatars) — external URLs only
+- Deleting replaced images (old objects stay in the bucket; only track media is cleaned up)
 - Server-side role enforcement and protection against editing someone else's profile
 
 ## Docs

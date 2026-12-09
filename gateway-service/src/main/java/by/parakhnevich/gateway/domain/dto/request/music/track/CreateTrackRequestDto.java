@@ -17,8 +17,6 @@ public class CreateTrackRequestDto {
     private String title;
     @Schema(example = "trk-a3f8b2c1")
     private String trackPathId;
-    @Schema(description = "Duration in seconds", example = "825")
-    private int duration;
 
     @Schema(description = "Band IDs", example = "[1, 2]")
     private List<Long> bandIds;

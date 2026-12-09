@@ -212,9 +212,18 @@ public class MediaStorageService {
         return MediaResponse.MediaUrl.builder()
                 .key(key)
                 .url(url)
+                // photos are anonymously readable (s3.json: Read:media/photo/*),
+                // so they get a permanent URL that can be stored in the DB
+                .publicUrl(type == MediaUrlType.PHOTO ? publicUrl(key) : null)
                 .type(type)
                 .expiresIn(Duration.ofMinutes(ttlMinutes).toSeconds())
                 .build();
+    }
+
+    private String publicUrl(String key) {
+        var endpoint = endpointForKey(key);
+        var base = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
+        return base + "/" + bucket + "/" + key;
     }
 
     private String prefix(MediaRequest request) {
