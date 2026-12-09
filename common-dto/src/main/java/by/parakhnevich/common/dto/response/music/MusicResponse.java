@@ -14,12 +14,6 @@ import java.util.List;
 /**
  * Created by agallochum on 2026-09-24
  */
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "responseType", visible = false)
-@JsonSubTypes({
-        @JsonSubTypes.Type(value = MusicResponse.Single.class, name = "SINGLE"),
-        @JsonSubTypes.Type(value = MusicResponse.Page.class, name = "PAGE"),
-        @JsonSubTypes.Type(value = MusicResponse.ErrorResponse.class, name = "ERROR"),
-})
 public sealed interface MusicResponse permits
         MusicResponse.Single,
         MusicResponse.Page,
@@ -80,13 +74,15 @@ public sealed interface MusicResponse permits
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             ResponseCode responseCode,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements Single {
         public BandSingle {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
             if (musicianIds == null) musicianIds = List.of();
             if (genreIds == null) genreIds = List.of();
+            if (responseType == null) responseType = "SINGLE";
         }
 
         @Override
@@ -110,7 +106,8 @@ public sealed interface MusicResponse permits
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             ResponseCode responseCode,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements Single {
         public TrackSingle {
             if (responseCode == null) responseCode = ResponseCode.OK;
@@ -118,6 +115,7 @@ public sealed interface MusicResponse permits
             if (bandIds == null) bandIds = List.of();
             if (collectionIds == null) collectionIds = List.of();
             if (genreIds == null) genreIds = List.of();
+            if (responseType == null) responseType = "SINGLE";
         }
 
         @Override
@@ -136,11 +134,13 @@ public sealed interface MusicResponse permits
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             ResponseCode responseCode,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements Single {
         public GenreSingle {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
+            if (responseType == null) responseType = "SINGLE";
         }
 
         @Override
@@ -161,12 +161,14 @@ public sealed interface MusicResponse permits
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             ResponseCode responseCode,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements Single {
         public MusicianSingle {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
             if (bandIds == null) bandIds = List.of();
+            if (responseType == null) responseType = "SINGLE";
         }
 
         @Override
@@ -188,12 +190,14 @@ public sealed interface MusicResponse permits
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             ResponseCode responseCode,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements Single {
         public CollectionSingle {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
             if (trackIds == null) trackIds = List.of();
+            if (responseType == null) responseType = "SINGLE";
         }
 
         @Override
@@ -210,11 +214,13 @@ public sealed interface MusicResponse permits
             String deletedEntity,
             String description,
             ResponseCode responseCode,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements Single {
         public Deleted {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
+            if (responseType == null) responseType = "SINGLE";
         }
 
         @Override
@@ -233,12 +239,14 @@ public sealed interface MusicResponse permits
             long totalElements,
             int totalPages,
             ResponseCode responseCode,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements MusicResponse {
         public Page {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
             if (content == null) content = List.of();
+            if (responseType == null) responseType = "PAGE";
         }
     }
 
@@ -248,11 +256,13 @@ public sealed interface MusicResponse permits
             String requestId,
             ResponseCode responseCode,
             String message,
-            LocalDateTime dateTime
+            LocalDateTime dateTime,
+            String responseType
     ) implements MusicResponse {
         public ErrorResponse {
             if (responseCode == null) responseCode = ResponseCode.BAD_REQUEST;
             if (dateTime == null) dateTime = LocalDateTime.now();
+            if (responseType == null) responseType = "ERROR";
         }
     }
 }

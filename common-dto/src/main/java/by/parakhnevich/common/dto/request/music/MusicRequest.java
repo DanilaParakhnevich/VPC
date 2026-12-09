@@ -6,13 +6,33 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 /**
  * Created by agallochum on 2026-09-23
  */
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "entity", visible = true)
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "entity", visible = false)
 @JsonSubTypes({
-        @JsonSubTypes.Type(value = BandRequest.class, name = "BAND"),
-        @JsonSubTypes.Type(value = TrackRequest.class, name = "TRACK"),
-        @JsonSubTypes.Type(value = GenreRequest.class, name = "GENRE"),
-        @JsonSubTypes.Type(value = MusicianRequest.class, name = "MUSICIAN"),
-        @JsonSubTypes.Type(value = CollectionRequest.class, name = "COLLECTION"),
+        @JsonSubTypes.Type(value = BandRequest.Create.class, name = "BAND_CREATE"),
+        @JsonSubTypes.Type(value = BandRequest.GetById.class, name = "BAND_GET_BY_ID"),
+        @JsonSubTypes.Type(value = BandRequest.GetAll.class, name = "BAND_GET_ALL"),
+        @JsonSubTypes.Type(value = BandRequest.Update.class, name = "BAND_UPDATE"),
+        @JsonSubTypes.Type(value = BandRequest.Delete.class, name = "BAND_DELETE"),
+        @JsonSubTypes.Type(value = TrackRequest.Create.class, name = "TRACK_CREATE"),
+        @JsonSubTypes.Type(value = TrackRequest.GetById.class, name = "TRACK_GET_BY_ID"),
+        @JsonSubTypes.Type(value = TrackRequest.GetAll.class, name = "TRACK_GET_ALL"),
+        @JsonSubTypes.Type(value = TrackRequest.Update.class, name = "TRACK_UPDATE"),
+        @JsonSubTypes.Type(value = TrackRequest.Delete.class, name = "TRACK_DELETE"),
+        @JsonSubTypes.Type(value = GenreRequest.Create.class, name = "GENRE_CREATE"),
+        @JsonSubTypes.Type(value = GenreRequest.GetById.class, name = "GENRE_GET_BY_ID"),
+        @JsonSubTypes.Type(value = GenreRequest.GetAll.class, name = "GENRE_GET_ALL"),
+        @JsonSubTypes.Type(value = GenreRequest.Update.class, name = "GENRE_UPDATE"),
+        @JsonSubTypes.Type(value = GenreRequest.Delete.class, name = "GENRE_DELETE"),
+        @JsonSubTypes.Type(value = MusicianRequest.Create.class, name = "MUSICIAN_CREATE"),
+        @JsonSubTypes.Type(value = MusicianRequest.GetById.class, name = "MUSICIAN_GET_BY_ID"),
+        @JsonSubTypes.Type(value = MusicianRequest.GetAll.class, name = "MUSICIAN_GET_ALL"),
+        @JsonSubTypes.Type(value = MusicianRequest.Update.class, name = "MUSICIAN_UPDATE"),
+        @JsonSubTypes.Type(value = MusicianRequest.Delete.class, name = "MUSICIAN_DELETE"),
+        @JsonSubTypes.Type(value = CollectionRequest.Create.class, name = "COLLECTION_CREATE"),
+        @JsonSubTypes.Type(value = CollectionRequest.GetById.class, name = "COLLECTION_GET_BY_ID"),
+        @JsonSubTypes.Type(value = CollectionRequest.GetAll.class, name = "COLLECTION_GET_ALL"),
+        @JsonSubTypes.Type(value = CollectionRequest.Update.class, name = "COLLECTION_UPDATE"),
+        @JsonSubTypes.Type(value = CollectionRequest.Delete.class, name = "COLLECTION_DELETE"),
 })
 public sealed interface MusicRequest permits BandRequest, TrackRequest, GenreRequest, MusicianRequest, CollectionRequest {
 

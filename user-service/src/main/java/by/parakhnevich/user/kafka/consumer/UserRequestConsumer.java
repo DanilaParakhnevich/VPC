@@ -68,19 +68,19 @@ public class UserRequestConsumer {
             emitter.send(objectMapper.writeValueAsString(response));
         } catch (UserAlreadyExistsException e) {
             LOGGER.error(e.getMessage(), e);
-            sendError(UserResponse.ResponseCode.ALREADY_EXISTS, userRequest);
+            sendError(UserResponse.ResponseCode.ALREADY_EXISTS, requestIdOf(userRequest, userRequestStr));
         } catch (BadCredentialsException e) {
             LOGGER.error(e.getMessage(), e);
-            sendError(UserResponse.ResponseCode.BAD_PASSWORD, userRequest);
+            sendError(UserResponse.ResponseCode.BAD_PASSWORD, requestIdOf(userRequest, userRequestStr));
         } catch (UserNotFoundException e) {
             LOGGER.error(e.getMessage(), e);
-            sendError(UserResponse.ResponseCode.NOT_FOUND, userRequest);
+            sendError(UserResponse.ResponseCode.NOT_FOUND, requestIdOf(userRequest, userRequestStr));
         } catch (JsonProcessingException e) {
             LOGGER.error("Failed to parse user request", e);
-            sendError(UserResponse.ResponseCode.BAD_REQUEST, userRequest);
+            sendError(UserResponse.ResponseCode.BAD_REQUEST, requestIdOf(userRequest, userRequestStr));
         } catch (Exception e) {
             LOGGER.error("Unexpected error", e);
-            sendError(UserResponse.ResponseCode.BAD_REQUEST, userRequest);
+            sendError(UserResponse.ResponseCode.BAD_REQUEST, requestIdOf(userRequest, userRequestStr));
         }
     }
 
@@ -227,15 +227,29 @@ public class UserRequestConsumer {
         return userMapper.toSingle(req.requestId(), user);
     }
 
-    private void sendError(UserResponse.ResponseCode responseCode, UserRequest request) {
-        if (request == null) {
-            LOGGER.warnf("Cannot send error %s - request not parsed", responseCode);
+    private String requestIdOf(UserRequest request, String raw) {
+        return request != null ? request.requestId() : extractRequestId(raw);
+    }
+
+    private String extractRequestId(String raw) {
+        try {
+            var node = objectMapper.readTree(raw);
+            var id = node == null ? null : node.get("requestId");
+            return id != null && id.isTextual() ? id.asText() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void sendError(UserResponse.ResponseCode responseCode, String requestId) {
+        if (requestId == null) {
+            LOGGER.warnf("Cannot send error %s - no requestId in message", responseCode);
             return;
         }
         try {
             emitter.send(objectMapper.writeValueAsString(
                     UserResponse.ErrorResponse.builder()
-                            .requestId(request.requestId())
+                            .requestId(requestId)
                             .responseCode(responseCode)
                             .build()));
         } catch (JsonProcessingException e) {

@@ -51,24 +51,38 @@ public class MediaRequestConsumer {
                     .build()));
         } catch (BadRequestException e) {
             LOGGER.warn(e.getMessage());
-            sendError(MediaResponse.ResponseCode.BAD_REQUEST, request, e.getMessage());
+            sendError(MediaResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr), e.getMessage());
         } catch (JsonProcessingException e) {
             LOGGER.error("Failed to parse media request", e);
-            sendError(MediaResponse.ResponseCode.BAD_REQUEST, request, e.getMessage());
+            sendError(MediaResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr), e.getMessage());
         } catch (Exception e) {
             LOGGER.error("Unexpected error", e);
-            sendError(MediaResponse.ResponseCode.BAD_REQUEST, request, e.getMessage());
+            sendError(MediaResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr), e.getMessage());
         }
     }
 
-    private void sendError(MediaResponse.ResponseCode code, MediaRequest request, String message) {
-        if (request == null) {
-            LOGGER.warnf("Cannot send error %s - request not parsed", code);
+    private String requestIdOf(MediaRequest request, String raw) {
+        return request != null ? request.requestId() : extractRequestId(raw);
+    }
+
+    private String extractRequestId(String raw) {
+        try {
+            var node = objectMapper.readTree(raw);
+            var id = node == null ? null : node.get("requestId");
+            return id != null && id.isTextual() ? id.asText() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void sendError(MediaResponse.ResponseCode code, String requestId, String message) {
+        if (requestId == null) {
+            LOGGER.warnf("Cannot send error %s - no requestId in message", code);
             return;
         }
         try {
             emitter.send(objectMapper.writeValueAsString(MediaResponse.builder()
-                    .requestId(request.requestId())
+                    .requestId(requestId)
                     .responseCode(code)
                     .message(message)
                     .build()));

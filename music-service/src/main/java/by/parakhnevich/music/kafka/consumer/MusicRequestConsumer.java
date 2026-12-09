@@ -89,31 +89,45 @@ public class MusicRequestConsumer {
             emitter.send(objectMapper.writeValueAsString(response));
         } catch (AlreadyExistsException e) {
             LOGGER.warn(e.getMessage());
-            sendError(MusicResponse.ResponseCode.ALREADY_EXISTS, request);
+            sendError(MusicResponse.ResponseCode.ALREADY_EXISTS, requestIdOf(request, requestStr));
         } catch (NotFoundException e) {
             LOGGER.warn(e.getMessage());
-            sendError(MusicResponse.ResponseCode.NOT_FOUND, request);
+            sendError(MusicResponse.ResponseCode.NOT_FOUND, requestIdOf(request, requestStr));
         } catch (BadRequestException e) {
             LOGGER.warn(e.getMessage());
-            sendError(MusicResponse.ResponseCode.BAD_REQUEST, request);
+            sendError(MusicResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr));
         } catch (JsonProcessingException e) {
             LOGGER.error("Failed to parse music request", e);
-            sendError(MusicResponse.ResponseCode.BAD_REQUEST, request);
+            sendError(MusicResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr));
         } catch (Exception e) {
             LOGGER.error("Unexpected error", e);
-            sendError(MusicResponse.ResponseCode.BAD_REQUEST, request);
+            sendError(MusicResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr));
         }
     }
 
-    private void sendError(MusicResponse.ResponseCode responseCode, MusicRequest request) {
-        if (request == null) {
-            LOGGER.warnf("Cannot send error %s - request not parsed", responseCode);
+    private String requestIdOf(MusicRequest request, String raw) {
+        return request != null ? request.requestId() : extractRequestId(raw);
+    }
+
+    private String extractRequestId(String raw) {
+        try {
+            var node = objectMapper.readTree(raw);
+            var id = node == null ? null : node.get("requestId");
+            return id != null && id.isTextual() ? id.asText() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void sendError(MusicResponse.ResponseCode responseCode, String requestId) {
+        if (requestId == null) {
+            LOGGER.warnf("Cannot send error %s - no requestId in message", responseCode);
             return;
         }
         try {
             emitter.send(objectMapper.writeValueAsString(
                     MusicResponse.ErrorResponse.builder()
-                            .requestId(request.requestId())
+                            .requestId(requestId)
                             .responseCode(responseCode)
                             .build()));
         } catch (JsonProcessingException e) {

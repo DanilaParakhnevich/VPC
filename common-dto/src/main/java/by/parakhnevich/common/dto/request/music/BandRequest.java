@@ -1,7 +1,5 @@
 package by.parakhnevich.common.dto.request.music;
 
-import com.fasterxml.jackson.annotation.JsonSubTypes;
-import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import lombok.Builder;
 import lombok.With;
 
@@ -11,14 +9,6 @@ import java.util.UUID;
 /**
  * Created by agallochum on 2026-09-23
  */
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "action", visible = false)
-@JsonSubTypes({
-        @JsonSubTypes.Type(value = BandRequest.Create.class, name = "CREATE"),
-        @JsonSubTypes.Type(value = BandRequest.GetById.class, name = "GET_BY_ID"),
-        @JsonSubTypes.Type(value = BandRequest.GetAll.class, name = "GET_ALL"),
-        @JsonSubTypes.Type(value = BandRequest.Update.class, name = "UPDATE"),
-        @JsonSubTypes.Type(value = BandRequest.Delete.class, name = "DELETE"),
-})
 public sealed interface BandRequest extends MusicRequest permits
         BandRequest.Create, BandRequest.GetById, BandRequest.GetAll,
         BandRequest.Update, BandRequest.Delete {
