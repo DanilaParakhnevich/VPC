@@ -50,6 +50,7 @@ docker compose up --build
 - API: `http://localhost:8080` (Swagger — `http://localhost:8080/swagger-ui/index.html`)
 - S3 (SeaweedFS): `http://localhost:8333`, Filer UI — `http://localhost:8888`
 - Every port, password and S3 credential lives in `.env`
+- SeaweedFS data is stored in the Docker volume `data` (override with `SEAWEEDFS_DATA_VOLUME`); check it with `docker volume inspect data`
 
 **Remote deployment:** presigned URLs are signed against `S3_PUBLIC_ENDPOINT` from `.env` and opened by the user's browser, so on a server it must be the server's public address (e.g. `http://100.99.140.75:8333`), not `localhost` — otherwise the browser gets `CORS request did not succeed` with status `(null)`. After changing it, recreate `media-service`; SeaweedFS needs `-s3.allowedOrigins=*` (already in `docker-compose.yml`) and a recent image for CORS.
 
