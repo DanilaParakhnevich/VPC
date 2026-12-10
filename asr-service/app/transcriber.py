@@ -13,9 +13,11 @@ from .subtitles import Segment
 MODEL_SIZE = os.getenv("ASR_MODEL", "small")
 DEVICE = os.getenv("ASR_DEVICE", "cpu")
 COMPUTE_TYPE = os.getenv("ASR_COMPUTE_TYPE", "int8")
-BEAM_SIZE = int(os.getenv("ASR_BEAM_SIZE", "1"))
+BEAM_SIZE = int(os.getenv("ASR_BEAM_SIZE", "5"))
 CPU_THREADS = int(os.getenv("ASR_CPU_THREADS", "0"))
-VAD_FILTER = os.getenv("ASR_VAD_FILTER", "true").lower() in {"1", "true", "yes"}
+VAD_FILTER = os.getenv("ASR_VAD_FILTER", "false").lower() in {"1", "true", "yes"}
+# Music confuses Whisper without context: it skips singing as "non-speech" or loops.
+INITIAL_PROMPT = os.getenv("ASR_INITIAL_PROMPT", "The following is a song with sung lyrics.") or None
 MODEL_DIR = os.getenv("ASR_MODEL_DIR", "/models")
 
 _model = None
@@ -64,6 +66,7 @@ def transcribe_file(
         beam_size=BEAM_SIZE,
         vad_filter=VAD_FILTER,
         condition_on_previous_text=False,
+        initial_prompt=INITIAL_PROMPT,
     )
 
     detected = getattr(info, "language", None)

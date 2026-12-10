@@ -30,7 +30,7 @@ services:
     container_name: seaweedfs
     command: ["server", "-dir=/data", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-s3.allowedOrigins=*"]
     ports:
-      - "${SEAWEEDFS_S3_PORT:-8333}:8333" # S3 API
+      - "127.0.0.1:${SEAWEEDFS_S3_BACKEND_PORT:-8343}:8333" # S3 API behind nginx TLS on 8333
       - "${SEAWEEDFS_MANAGEMENT_PORT:-9333}:9333" # Master
       - "${SEAWEEDFS_FILER_PORT:-8888}:8888" # Filer UI/API
     volumes:
@@ -363,9 +363,10 @@ services:
       ASR_COMPUTE_TYPE: ${ASR_COMPUTE_TYPE:-int8}
       ASR_LANGUAGE: ${ASR_LANGUAGE:-}
       ASR_WORKERS: ${ASR_WORKERS:-1}
-      ASR_BEAM_SIZE: ${ASR_BEAM_SIZE:-1}
+      ASR_BEAM_SIZE: ${ASR_BEAM_SIZE:-5}
       ASR_CPU_THREADS: ${ASR_CPU_THREADS:-0}
-      ASR_VAD_FILTER: ${ASR_VAD_FILTER:-true}
+      ASR_VAD_FILTER: ${ASR_VAD_FILTER:-false}
+      ASR_INITIAL_PROMPT: ${ASR_INITIAL_PROMPT:-The following is a song with sung lyrics.}
       ASR_QUEUE_SIZE: ${ASR_QUEUE_SIZE:-64}
       ASR_MAX_FILE_MB: ${ASR_MAX_FILE_MB:-200}
       ASR_JOB_TTL_SECONDS: ${ASR_JOB_TTL_SECONDS:-3600}
