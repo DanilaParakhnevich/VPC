@@ -638,8 +638,9 @@ Pagination: `page` с 0, `size` по умолчанию 20. Partial update (`PUT
 | PUT | `/api/video/movies/{id}` | Partial update |
 | DELETE | `/api/video/movies/{id}` | Удалить фильм + видео/субтитры из S3 |
 | POST | `/api/video/movies/{id}/upload-url?contentType=video/mp4&withSubtitles=true` | Presigned URL на видео и (опционально) субтитры |
-| PUT | `/api/video/movies/{id}/media` | Прикрепить/заменить видео и субтитры |
-| GET | `/api/video/movies/{id}/stream-url` | Presigned URL на просмотр |
+| PUT | `/api/video/movies/{id}/media` | Прикрепить/заменить видео и субтитры; запускает HLS-упаковку |
+| GET | `/api/video/movies/{id}/stream-url` | HLS master (или исходный файл, пока идёт упаковка) + субтитры всех озвучек |
+| GET | `/api/video/movies/{id}/hls-status` | Статус HLS-упаковки: `NONE / PROCESSING / READY / FAILED` |
 | POST | `/api/video/movies/{id}/poster` | Сделать постер из загруженного видео (ffmpeg) |
 | PUT | `/api/video/movies/{id}/rating` | Оценить 1–10 |
 | GET | `/api/video/movies/{id}/rating` | Моя оценка + средняя |
@@ -707,8 +708,9 @@ Update — `title`, `description`, `releaseYear`, `posterUrl`, `backdropUrl`, `v
 | PUT | `/api/video/episodes/{id}` | Partial update (можно `seasonId`/`number`) |
 | DELETE | `/api/video/episodes/{id}` | Удалить + видео/субтитры из S3 |
 | POST | `/api/video/episodes/{id}/upload-url?contentType=video/mp4&withSubtitles=true` | Presigned URL |
-| PUT | `/api/video/episodes/{id}/media` | Прикрепить/заменить медиа |
-| GET | `/api/video/episodes/{id}/stream-url` | Presigned URL на просмотр |
+| PUT | `/api/video/episodes/{id}/media` | Прикрепить/заменить медиа; запускает HLS-упаковку |
+| GET | `/api/video/episodes/{id}/stream-url` | HLS master (или исходный файл, пока идёт упаковка) + субтитры всех озвучек |
+| GET | `/api/video/episodes/{id}/hls-status` | Статус HLS-упаковки: `NONE / PROCESSING / READY / FAILED` |
 | PUT | `/api/video/episodes/{id}/rating` | Оценить 1–10 |
 | GET | `/api/video/episodes/{id}/rating` | Моя оценка + средняя |
 
@@ -747,6 +749,27 @@ Create body (`seasonId`, `number`, `title` обязательны):
 - `name` обязателен; `language` — свободная строка (`"ru"`, `"en"`).
 - `GET` списка без `movieId`/`episodeId` → 400.
 
+### 9.5.1 Субтитры — `/api/video/subtitles`
+
+Переводы субтитров живут **отдельно от озвучек**: один и тот же перевод можно смотреть с любой дорожкой. Привязаны ровно к одному фильму или эпизоду.
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/video/subtitles` | Создать `{ movieId XOR episodeId, name, language?, subtitleKey? }` |
+| GET | `/api/video/subtitles/{id}` | По id |
+| GET | `/api/video/subtitles?movieId=1` или `?episodeId=2` | Список переводов (без пагинации) |
+| PUT | `/api/video/subtitles/{id}` | Partial update: `name`, `language`, `subtitleKey` |
+| DELETE | `/api/video/subtitles/{id}` | Удалить запись и её `.vtt` из S3 |
+| POST | `/api/video/subtitles/{id}/upload-url` | Presigned URL на загрузку `.vtt` |
+| PUT | `/api/video/subtitles/{id}/media` | Привязать/заменить файл: `{ subtitleKey }` |
+
+- `name` обязателен (это подпись в плеере, например `"English (SDH)"`), `language` — свободная строка для `srclang`.
+- `subtitleKey` при создании можно не передавать: сначала `POST /api/video/subtitles` (получаете `id`), потом `POST .../{id}/upload-url`, `PUT` файла в S3, `PUT .../{id}/media` с ключом. Ровно так же, как у треков.
+- Заменённый файл при `PUT .../media` удаляется из S3.
+- Ответ — `SUBTITLE`: `{ responseType, requestId, id, movieId, episodeId, name, language, subtitleKey, createdAt, updatedAt, responseCode, dateTime }`.
+
+Все эти переводы попадут в `subtitles[]` у `GET .../stream-url` вместе с легаси-субтитрами озвучек (дедуп по ключу).
+
 ### 9.6 Загрузка видео и субтитров
 
 Аналогично трекам: черновик → presigned URL → `PUT` в S3 → `PUT .../media`.
@@ -774,7 +797,8 @@ Create body (`seasonId`, `number`, `title` обязательны):
 
 `duration` можно не передавать — сервер определит через `ffprobe`. Заменённые видео/субтитры удаляются из S3.
 - Озвучка: `PUT /api/video/voiceovers/{id}/media` с `videoKey` **или** `audioKey` и `subtitleKey`.
-- Стриминг: `GET /api/video/movies/{id}/stream-url` → `{ videoUrl, subtitlesUrl, expiresIn }` (у озвучки поле называется `mediaUrl`). 404, если медиа ещё не загружено. Range/seek работает.
+- **После `PUT .../media` сервер запускает фоновую HLS-упаковку.** Ответ приходит сразу, исходный файл ещё существует. Прогресс — через `GET .../hls-status`; фронт может опрашивать раз в 10–15 с или просто показать «готовится к просмотру». Когда `READY`, исходник удаляется (экономия места), а `stream-url` начинает отдавать HLS.
+- Стриминг: `GET /api/video/movies/{id}/stream-url`. Пока `hlsStatus != READY` — легаси-поля `videoUrl`/`subtitlesUrl` (обычный файл, Range/seek работает). После — `masterUrl` (публичный HLS master) и `subtitles` (все переводы озвучек). У озвучки эндпоинт прежний, поле `mediaUrl`.
 
 ### 9.7 Постеры и изображения
 
@@ -813,8 +837,64 @@ Create body (`seasonId`, `number`, `title` обязательны):
 
 ### 9.9 Удаление и S3
 
-- `DELETE` фильма/эпизода/озвучки удаляет запись и её видео/аудио/субтитры из S3.
-- `DELETE` сериала/сезона каскадно удаляет эпизоды **в БД**; файлы этих эпизодов в S3 не чистятся (ограничение, см. раздел 11).
+- `DELETE` фильма/эпизода удаляет запись, исходные файлы, **всю HLS-папку** (`video/{movie|episode}-{id}/hls/`) и `.vtt` всех его отдельных субтитров (записи в БД удаляются каскадом).
+- `DELETE` озвучки удаляет её медиа, HLS-дорожку `audio/{voiceoverId}/` и перестраивает master playlist без неё.
+- `DELETE` субтитра (`/api/video/subtitles/{id}`) удаляет запись и его `.vtt` из S3.
+- `DELETE` сериала/сезона каскадно удаляет эпизоды **в БД**; файлы этих эпизодов в S3 не чистятся (ограничение, см. раздел 12).
+
+### 9.10 HLS: озвучки и переводы субтитров
+
+Видео хранится один раз (1080p, ~2–3 ГБ на 2 часа), каждая озвучка — отдельная **аудио-дорожка** (AAC 96 kbps, ~90 МБ на 2 часа). Исходный 20-гигабайтный файл удаляется после упаковки.
+
+`GET /api/video/movies/{id}/stream-url` (или эпизода) после `READY`:
+
+```json
+{
+  "videoUrl": null,
+  "subtitlesUrl": null,
+  "masterUrl": "https://<s3-host>:8333/media/video/movie-1/hls/master.m3u8",
+  "hlsState": "READY",
+  "subtitles": [
+    { "id": 4, "name": "Русский", "language": "ru", "url": "...vtt?X-Amz-..." },
+    { "id": 5, "name": "English (SDH)", "language": "en", "url": "...vtt?X-Amz-..." }
+  ],
+  "expiresIn": 0
+}
+```
+
+- `masterUrl` — публичный, без подписи; отдавайте его в `hls.js`/Safari напрямую.
+- **Переключение озвучек** — встроенные аудио-дорожки HLS: `hls.audioTracks` / `hls.audioTrack = i` (в Safari — `video.audioTracks`). Названия берутся из `EXT-X-MEDIA:NAME` (имя озвучки), язык — `LANGUAGE`.
+- **Переключение субтитров** — по массиву `subtitles`: создайте по `<track kind="subtitles" srclang label>` на элемент, `mode = "showing"` для выбранного. `id` — id записи субтитра из `/api/video/subtitles`, либо id озвучки для старых субтитров, привязанных к дубляжу. Ссылки живут 30 минут — перезапрашивайте `stream-url` при истечении.
+- Пока `hlsState` = `PROCESSING`, играйте легаси `videoUrl` (если он есть) или показывайте «готовится». `FAILED` — исходник сохранён, играйте `videoUrl`; упаковку можно перезапустить повторным `PUT .../media`.
+- Порядок для нескольких озвучек: загружайте их **после** видео (или в любом порядке) — master перестраивается автоматически после каждой дорожки.
+
+```js
+import Hls from "hls.js";
+
+const hls = new Hls();
+hls.loadSource(stream.masterUrl);
+hls.attachMedia(video);
+
+// выбрать дорожку по language/name
+hls.on(Hls.Events.MANIFEST_PARSED, () => {
+  const idx = hls.audioTracks.findIndex(t => t.lang === "ru");
+  if (idx >= 0) hls.audioTrack = idx;
+});
+
+// субтитры — обычные <track>
+stream.subtitles.forEach((t, i) => {
+  const el = document.createElement("track");
+  el.kind = "subtitles";
+  el.label = t.name;
+  el.srclang = t.language;
+  el.src = t.url;
+  video.appendChild(el);
+});
+```
+
+**Аплоад озвучек.** Полное видео-дубло (20 ГБ) загружать не нужно: для новой озвучки достаточно **аудиофайла** (`.m4a/.mp3/.aac` — с `upload-url?contentType=audio/mpeg`). Загруженное видео-дубло сервер сам разберёт на аудио и удалит.
+
+**Субтитры отдельно.** Переводы больше не обязаны быть привязаны к озвучке: создайте запись через `POST /api/video/subtitles` (раздел 9.5.1), загрузите `.vtt` и привяжите — перевод появится в `subtitles[]` и будет доступен с любой аудио-дорожкой. Старый способ (`subtitleKey` у озвучки) продолжает работать, но для UI управления переводами используйте `/api/video/subtitles`: список, добавление и удаление переводов не трогают озвучки.
 
 ---
 
@@ -1090,7 +1170,11 @@ const page = await api<{ content: any[]; totalElements: number }>(
 - [ ] Страница сериала: `GET /api/video/series/{id}` (сезоны со сводкой) → `GET /api/video/episodes?seriesId=...` для сетки.
 - [ ] Загрузка видео: `upload-url?contentType=video/mp4&withSubtitles=true` → `PUT` видео и `PUT` `.vtt` (`text/vtt`) → `PUT .../media` (`videoKey`, `subtitleKey`; `duration` необязателен).
 - [ ] Плеер: `stream-url` → `videoUrl` в `<video>`, `subtitlesUrl` в `<track kind="subtitles">`; ссылки 30 минут, обновляйте перед долгим просмотром.
-- [ ] Озвучки: `GET /api/video/voiceovers?movieId=`/`?episodeId=` → селектор; `stream-url` отдаёт `mediaUrl` (видео или аудио — смотрите `mediaType` при загрузке).
+- [ ] Озвучки: `GET /api/video/voiceovers?movieId=`/`?episodeId=` → список; **само переключение озвучек после HLS-упаковки — через `hls.audioTracks`**, а `stream-url` озвучки (`mediaUrl`) нужен только для превью/легаси.
+- [ ] После `PUT .../media` опрашивайте `GET /api/video/{movies|episodes}/{id}/hls-status` (10–15 с) или показывайте «готовится»; `masterUrl` появляется только при `READY`.
+- [ ] Плеер: `hls.js` + `masterUrl`; пока `masterUrl` нет — легаси `videoUrl`. Субтитры — из `subtitles[]` (`<track>`), не из `subtitlesUrl`.
+- [ ] Новые озвучки грузите как **аудио**, не как 20-гигабайтное видео: `upload-url?contentType=audio/mpeg`; видео-дубль сервер сам сожмёт до аудио и удалит.
+- [ ] Переводы субтитров — через `/api/video/subtitles` (не через озвучки): `POST` → `POST .../{id}/upload-url` → `PUT` `.vtt` (`text/vtt`) → `PUT .../{id}/media`; в плеере — `subtitles[]` из `stream-url`.
 - [ ] Оценки: `PUT .../rating { score: 1..10 }` (идемпотентно, перезаписывает); в списках показывайте `averageRating`/`ratingCount`, свою оценку — из `GET .../rating`.
 - [ ] Постер: либо картинка через `/api/media/photos/upload-url`, либо `POST /api/video/movies/{id}/poster` (до ~45 с, показывайте спиннер).
 - [ ] Удаление сериала/сезона чистит эпизоды в БД, но не их файлы в S3 — не рассчитывайте на серверную уборку всего дерева.

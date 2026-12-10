@@ -37,9 +37,15 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = VoiceoverRequest.GetAll.class, name = "VOICEOVER_GET_ALL"),
         @JsonSubTypes.Type(value = VoiceoverRequest.Update.class, name = "VOICEOVER_UPDATE"),
         @JsonSubTypes.Type(value = VoiceoverRequest.Delete.class, name = "VOICEOVER_DELETE"),
+        @JsonSubTypes.Type(value = SubtitleRequest.Create.class, name = "SUBTITLE_CREATE"),
+        @JsonSubTypes.Type(value = SubtitleRequest.GetById.class, name = "SUBTITLE_GET_BY_ID"),
+        @JsonSubTypes.Type(value = SubtitleRequest.GetAll.class, name = "SUBTITLE_GET_ALL"),
+        @JsonSubTypes.Type(value = SubtitleRequest.Update.class, name = "SUBTITLE_UPDATE"),
+        @JsonSubTypes.Type(value = SubtitleRequest.Delete.class, name = "SUBTITLE_DELETE"),
 })
 public sealed interface VideoRequest permits
-        MovieRequest, SeriesRequest, SeasonRequest, EpisodeRequest, VoiceoverRequest {
+        MovieRequest, SeriesRequest, SeasonRequest, EpisodeRequest, VoiceoverRequest,
+        SubtitleRequest {
 
     String requestId();
 }

@@ -20,6 +20,7 @@ import java.util.List;
         @JsonSubTypes.Type(value = VideoResponse.SeasonSingle.class, name = "SEASON"),
         @JsonSubTypes.Type(value = VideoResponse.EpisodeSingle.class, name = "EPISODE"),
         @JsonSubTypes.Type(value = VideoResponse.VoiceoverSingle.class, name = "VOICEOVER"),
+        @JsonSubTypes.Type(value = VideoResponse.SubtitleSingle.class, name = "SUBTITLE"),
         @JsonSubTypes.Type(value = VideoResponse.RatingSingle.class, name = "RATING"),
         @JsonSubTypes.Type(value = VideoResponse.Page.class, name = "PAGE"),
         @JsonSubTypes.Type(value = VideoResponse.Deleted.class, name = "DELETED"),
@@ -31,6 +32,7 @@ public sealed interface VideoResponse permits
         VideoResponse.SeasonSingle,
         VideoResponse.EpisodeSingle,
         VideoResponse.VoiceoverSingle,
+        VideoResponse.SubtitleSingle,
         VideoResponse.RatingSingle,
         VideoResponse.Page,
         VideoResponse.Deleted,
@@ -188,6 +190,27 @@ public sealed interface VideoResponse permits
             LocalDateTime dateTime
     ) implements VideoResponse {
         public VoiceoverSingle {
+            if (responseCode == null) responseCode = ResponseCode.OK;
+            if (dateTime == null) dateTime = LocalDateTime.now();
+        }
+    }
+
+    @Builder
+    @With
+    record SubtitleSingle(
+            String requestId,
+            Long id,
+            Long movieId,
+            Long episodeId,
+            String name,
+            String language,
+            String subtitleKey,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt,
+            ResponseCode responseCode,
+            LocalDateTime dateTime
+    ) implements VideoResponse {
+        public SubtitleSingle {
             if (responseCode == null) responseCode = ResponseCode.OK;
             if (dateTime == null) dateTime = LocalDateTime.now();
         }

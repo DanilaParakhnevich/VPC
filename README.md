@@ -88,7 +88,18 @@ docker compose up --build
 
 URL hosts are configurable per media kind: `S3_PUBLIC_ENDPOINT` is the fallback, and `S3_PUBLIC_ENDPOINT_AUDIO` / `S3_PUBLIC_ENDPOINT_VIDEO` / `S3_PUBLIC_ENDPOINT_IMAGE` override it for `music/`, `video/` and `photo/` object keys (empty = fallback). Presigned links are signed with the endpoint the browser will actually open them at.
 
-Photos (`photo/` keys, uploaded via `POST /api/media/photos/upload-url`) get a permanent `publicUrl` instead of a presigned one. `seaweedfs/s3.json` contains an extra anonymous identity with `Read:media/photo/*`, so these URLs work in `<img src>` without credentials; audio and video stay private. After editing `s3.json`, recreate `seaweedfs` (`docker compose up -d --force-recreate seaweedfs`).
+Photos (`photo/` keys, uploaded via `POST /api/media/photos/upload-url`) get a permanent `publicUrl` instead of a presigned one. `seaweedfs/s3.json` contains an extra anonymous identity with `Read:media/photo/*` and `Read:media/video/*`, so photos work in `<img src>` and HLS players can resolve relative playlist/segment URLs without signatures (raw uploads themselves have UUID names and are deleted after packaging). Audio stays private. After editing `s3.json`, recreate `seaweedfs` (`docker compose up -d --force-recreate seaweedfs`).
+
+## Video storage: one video, many audio tracks
+
+A downloaded movie is often a 20 GB remux, so `PUT /api/video/movies|episodes/{id}/media` triggers a background transcode in `media-service` (ffmpeg, one worker by default):
+
+- one 1080p H.264 HLS rendition (`-crf 28`, `-maxrate 3500k` ≈ 2–3 GB for 2 hours) with 6-second TS segments — stored once per movie/episode;
+- one AAC 96 kbps HLS rendition of the original soundtrack (`audio/original`);
+- every voiceover (`PUT /api/video/voiceovers/{id}/media`) adds its own audio-only rendition (~90 MB per 2 hours); the master playlist is rebuilt and the player switches dubs through `hls.audioTracks`;
+- the uploaded 20 GB source (including full-video dubs, which are reduced to audio) is deleted once packaging succeeds; on `FAILED` the source is kept so the legacy `videoUrl` fallback still plays.
+
+Subtitles stay per-voiceover `.vtt` files (not segmented): `GET .../stream-url` returns `subtitles[]` for every translation. HLS lives under `video/{movie|episode}-{id}/hls/`; `GET .../hls-status` reports `NONE / PROCESSING / READY / FAILED`. Knobs live under `media.hls.*` (`MEDIA_HLS_*` env), see `media-service/src/main/resources/application.properties`. The biggest saving is upstream: download 1080p encodes (5–10 GB) instead of remuxes (20+ GB), and only drop the resolution (`MEDIA_HLS_HEIGHT=720`) if the server disk gets tight.
 
 There are no seeded users — create the first account via `POST /api/auth/register`.
 
@@ -104,9 +115,10 @@ There are no seeded users — create the first account via `POST /api/auth/regis
 - Cross-device playback state (track, position, queue, shuffle/repeat) — resume on phone or desktop
 - Track deletion also removes its audio and subtitles from S3
 - Image uploads for avatars, bands, musicians, playlists and collections: presigned `PUT` + permanent anonymous-read `publicUrl`
-- Movies and episodes: media upload with subtitles, stream URLs, and 1–10 ratings (average + count denormalized)
+- Movies and episodes: upload once → background HLS packaging (1080p video + original audio), stream via a master playlist, 1–10 ratings (average + count denormalized)
 - Series → seasons → episodes tree; deleting a series or season cascades to its episodes
-- Voiceovers: per-movie or per-episode dub variants carrying a full video or an audio-only track plus their own subtitles
+- Voiceovers: per-movie or per-episode dub variants; each dub is stored as an audio-only HLS rendition (~100 MB) and switched in the player
+- Subtitles: independent WebVTT translations per movie/episode (`/api/video/subtitles`), selectable with any dub; legacy per-voiceover subtitles are still served in the same `subtitles[]` list
 - Automatic processing: movie poster frames from the uploaded video, photo thumbnails on create (and on demand)
 - User-owned photo albums and photos with pagination, album filters and cover images
 - Health checks on every service, OpenAPI on the gateway

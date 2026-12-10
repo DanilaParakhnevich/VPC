@@ -7,6 +7,7 @@ import by.parakhnevich.video.service.MovieService;
 import by.parakhnevich.video.service.RatingService;
 import by.parakhnevich.video.service.SeasonService;
 import by.parakhnevich.video.service.SeriesService;
+import by.parakhnevich.video.service.SubtitleService;
 import by.parakhnevich.video.service.VoiceoverService;
 import by.parakhnevich.video.service.exception.AlreadyExistsException;
 import by.parakhnevich.video.service.exception.BadRequestException;
@@ -42,6 +43,8 @@ public class VideoRequestConsumer {
     EpisodeService episodeService;
     @Inject
     VoiceoverService voiceoverService;
+    @Inject
+    SubtitleService subtitleService;
     @Inject
     RatingService ratingService;
     @Inject
@@ -93,6 +96,13 @@ public class VideoRequestConsumer {
                     case VoiceoverRequest.GetAll g -> voiceoverService.getAll(g);
                     case VoiceoverRequest.Update u -> voiceoverService.update(u);
                     case VoiceoverRequest.Delete d -> voiceoverService.delete(d);
+                };
+                case SubtitleRequest r -> switch (r) {
+                    case SubtitleRequest.Create c -> subtitleService.create(c);
+                    case SubtitleRequest.GetById g -> subtitleService.getById(g);
+                    case SubtitleRequest.GetAll g -> subtitleService.getAll(g);
+                    case SubtitleRequest.Update u -> subtitleService.update(u);
+                    case SubtitleRequest.Delete d -> subtitleService.delete(d);
                 };
             };
 

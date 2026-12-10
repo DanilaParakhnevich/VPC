@@ -13,6 +13,8 @@ import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 import org.jboss.logging.Logger;
 
+import java.util.List;
+
 /**
  * Created by agallochum on 2026-12-08
  */
@@ -34,29 +36,10 @@ public class MediaRequestConsumer {
         MediaRequest request = null;
         try {
             request = objectMapper.readValue(requestStr, MediaRequest.class);
-
-            Long durationSeconds = null;
-            var urls = switch (request.operation()) {
-                case CREATE_UPLOAD -> storageService.createUploadUrls(request);
-                case CREATE_DOWNLOAD -> storageService.createDownloadUrls(request);
-                case DELETE -> {
-                    storageService.delete(request);
-                    yield java.util.List.<MediaResponse.MediaUrl>of();
-                }
-                case PROBE -> {
-                    durationSeconds = storageService.probeDuration(request.audioKey());
-                    yield java.util.List.<MediaResponse.MediaUrl>of();
-                }
-                case PROCESS_IMAGE -> storageService.processImage(request.audioKey());
-                case PROCESS_VIDEO -> storageService.processVideo(request.audioKey());
-            };
+            MediaResponse response = handle(request);
 
             LOGGER.infof("Sending response for request: %s", request.requestId());
-            emitter.send(objectMapper.writeValueAsString(MediaResponse.builder()
-                    .requestId(request.requestId())
-                    .urls(urls)
-                    .durationSeconds(durationSeconds)
-                    .build()));
+            emitter.send(objectMapper.writeValueAsString(response.withRequestId(request.requestId())));
         } catch (BadRequestException e) {
             LOGGER.warn(e.getMessage());
             sendError(MediaResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr), e.getMessage());
@@ -67,6 +50,36 @@ public class MediaRequestConsumer {
             LOGGER.error("Unexpected error", e);
             sendError(MediaResponse.ResponseCode.BAD_REQUEST, requestIdOf(request, requestStr), e.getMessage());
         }
+    }
+
+    private MediaResponse handle(MediaRequest request) {
+        return switch (request.operation()) {
+            case CREATE_UPLOAD -> base().urls(storageService.createUploadUrls(request)).build();
+            case CREATE_SUBTITLE_UPLOAD -> base().urls(storageService.createSubtitleUploadUrl(request)).build();
+            case CREATE_DOWNLOAD -> base().urls(storageService.createDownloadUrls(request)).build();
+            case DELETE -> {
+                storageService.delete(request);
+                yield base().build();
+            }
+            case PROBE -> base().durationSeconds(storageService.probeDuration(request.audioKey())).build();
+            case PROCESS_IMAGE -> base().urls(storageService.processImage(request.audioKey())).build();
+            case PROCESS_VIDEO -> base().urls(storageService.processVideo(request.audioKey())).build();
+            case PACKAGE_VIDEO -> storageService.packageVideo(request);
+            case PACKAGE_AUDIO -> storageService.packageAudio(request);
+            case HLS_STATUS -> storageService.hlsStatus(request);
+            case DELETE_HLS -> {
+                storageService.deleteHls(request.objectId());
+                yield base().build();
+            }
+            case DELETE_AUDIO -> {
+                storageService.deleteAudioTrack(request.objectId(), request.variantId());
+                yield base().build();
+            }
+        };
+    }
+
+    private static MediaResponse.MediaResponseBuilder base() {
+        return MediaResponse.builder().urls(List.of());
     }
 
     private String requestIdOf(MediaRequest request, String raw) {

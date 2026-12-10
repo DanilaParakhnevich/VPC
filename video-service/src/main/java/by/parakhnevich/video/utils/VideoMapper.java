@@ -6,6 +6,7 @@ import by.parakhnevich.video.domain.entity.Movie;
 import by.parakhnevich.video.domain.entity.Rating;
 import by.parakhnevich.video.domain.entity.Season;
 import by.parakhnevich.video.domain.entity.Series;
+import by.parakhnevich.video.domain.entity.Subtitle;
 import by.parakhnevich.video.domain.entity.Voiceover;
 import by.parakhnevich.video.repository.EpisodeRepository;
 import by.parakhnevich.video.repository.SeasonRepository;
@@ -117,6 +118,20 @@ public class VideoMapper {
                 .subtitleKey(voiceover.getSubtitleKey())
                 .createdAt(voiceover.getCreatedAt())
                 .updatedAt(voiceover.getUpdatedAt())
+                .build();
+    }
+
+    public VideoResponse.SubtitleSingle subtitle(String requestId, Subtitle subtitle) {
+        return VideoResponse.SubtitleSingle.builder()
+                .requestId(requestId)
+                .id(subtitle.getId())
+                .movieId(subtitle.getMovieId())
+                .episodeId(subtitle.getEpisodeId())
+                .name(subtitle.getName())
+                .language(subtitle.getLanguage())
+                .subtitleKey(subtitle.getSubtitleKey())
+                .createdAt(subtitle.getCreatedAt())
+                .updatedAt(subtitle.getUpdatedAt())
                 .build();
     }
 

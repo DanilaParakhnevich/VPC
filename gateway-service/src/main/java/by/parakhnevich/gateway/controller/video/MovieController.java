@@ -22,6 +22,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -93,10 +94,14 @@ public class MovieController extends BaseVideoController {
             if (!(current instanceof VideoResponse.MovieSingle movie)) {
                 return toResponse(current);
             }
+            // rows cascade in the database, their S3 files must be collected beforehand
+            List<String> subtitleKeys = subtitleKeys("movie", id);
             var deleted = producer.sendAndReceive(MovieRequest.Delete.builder().id(id).build())
                     .get(brokerTimeout, TimeUnit.SECONDS);
             if (deleted.isSuccess()) {
                 deleteMedia(movie.videoKey(), movie.subtitleKey());
+                subtitleKeys.forEach(key -> deleteMedia(null, key));
+                deleteHls(hlsObjectId("movie", id));
             }
             return toResponse(deleted);
         } catch (Exception e) {
@@ -174,6 +179,7 @@ public class MovieController extends BaseVideoController {
             var updated = producer.sendAndReceive(MovieRequest.Update.builder().id(id).updates(updates).build())
                     .get(brokerTimeout, TimeUnit.SECONDS);
             if (updated.isSuccess()) {
+                packageVideo(hlsObjectId("movie", id), dto.getVideoKey());
                 deleteReplaced(movie.videoKey(), dto.getVideoKey(),
                         movie.subtitleKey(), dto.getSubtitleKey());
             }
@@ -187,7 +193,10 @@ public class MovieController extends BaseVideoController {
         }
     }
 
-    @Operation(summary = "Issue presigned S3 URLs to stream movie video and subtitles")
+    @Operation(summary = "Stream a movie",
+            description = "Returns the HLS master playlist once packaging is READY, "
+                    + "with the full list of voiceover subtitles. While packaging is still "
+                    + "running it falls back to the originally uploaded file.")
     @GetMapping("/{id}/stream-url")
     public ResponseEntity<?> getStreamUrls(@PathVariable Long id) {
         try {
@@ -196,8 +205,17 @@ public class MovieController extends BaseVideoController {
             if (!(current instanceof VideoResponse.MovieSingle movie)) {
                 return toResponse(current);
             }
+
+            var hls = hlsStatus(hlsObjectId("movie", id));
+            String master = masterUrl(hls);
+            List<SubtitleTrack> subtitles = subtitleTracks("movie", id);
+
+            if (master != null) {
+                return ResponseEntity.ok(new StreamUrls(null, null, master,
+                        hls.hlsState(), subtitles, 0));
+            }
             if (movie.videoKey() == null || movie.videoKey().isBlank()) {
-                return notFound(movie.requestId(), "Movie " + id + " has no uploaded video");
+                return notFound(movie.requestId(), "Movie " + id + " has no playable media yet");
             }
 
             var media = mediaProducer.createDownloadUrls(movie.videoKey(), movie.subtitleKey())
@@ -207,13 +225,27 @@ public class MovieController extends BaseVideoController {
             }
 
             var primary = primary(media);
-            var subtitles = find(media, MediaResponse.MediaUrlType.SUBTITLE);
+            var subtitlesUrl = find(media, MediaResponse.MediaUrlType.SUBTITLE);
             return ResponseEntity.ok(new StreamUrls(
                     primary == null ? null : primary.url(),
-                    subtitles == null ? null : subtitles.url(),
+                    subtitlesUrl == null ? null : subtitlesUrl.url(),
+                    null,
+                    hls.hlsState(),
+                    subtitles,
                     primary == null ? 0 : primary.expiresIn()));
         } catch (Exception e) {
             return mediaFailure("movieStreamUrl(" + id + ")", e);
+        }
+    }
+
+    @Operation(summary = "HLS packaging state",
+            description = "NONE / PROCESSING / READY / FAILED, plus the public master playlist URL")
+    @GetMapping("/{id}/hls-status")
+    public ResponseEntity<?> getHlsStatus(@PathVariable Long id) {
+        try {
+            return ResponseEntity.ok(hlsStatusBody(hlsStatus(hlsObjectId("movie", id))));
+        } catch (Exception e) {
+            return mediaFailure("movieHlsStatus(" + id + ")", e);
         }
     }
 
@@ -226,6 +258,20 @@ public class MovieController extends BaseVideoController {
                     .get(brokerTimeout, TimeUnit.SECONDS);
             if (!(current instanceof VideoResponse.MovieSingle movie)) {
                 return toResponse(current);
+            }
+
+            // packaging extracts a poster before deleting the source, reuse it when present
+            var storedPoster = find(hlsStatus(hlsObjectId("movie", id)),
+                    MediaResponse.MediaUrlType.PHOTO);
+            if (storedPoster != null) {
+                String storedUrl = storedPoster.publicUrl() != null
+                        ? storedPoster.publicUrl() : storedPoster.url();
+                var updated = producer.sendAndReceive(MovieRequest.Update.builder()
+                                .id(id)
+                                .updates(Map.of("posterUrl", storedUrl))
+                                .build())
+                        .get(brokerTimeout, TimeUnit.SECONDS);
+                return toResponse(updated);
             }
             if (movie.videoKey() == null || movie.videoKey().isBlank()) {
                 return badRequest(movie.requestId(), "Movie " + id + " has no uploaded video");
@@ -280,6 +326,11 @@ public class MovieController extends BaseVideoController {
                                   String subtitlesKey, String subtitlesUploadUrl, long expiresIn) {
     }
 
-    public record StreamUrls(String videoUrl, String subtitlesUrl, long expiresIn) {
+    /**
+     * masterUrl is null until HLS packaging finishes; then videoUrl/subtitlesUrl are null
+     * and the player should use the HLS master (audio tracks are switched inside hls.js).
+     */
+    public record StreamUrls(String videoUrl, String subtitlesUrl, String masterUrl,
+                             String hlsState, List<SubtitleTrack> subtitles, long expiresIn) {
     }
 }

@@ -12,7 +12,7 @@
     },
     {
       "name": "anonymous",
-      "actions": ["Read:media/photo/*"]
+      "actions": ["Read:media/photo/*", "Read:media/video/*"]
     }
   ]
 }

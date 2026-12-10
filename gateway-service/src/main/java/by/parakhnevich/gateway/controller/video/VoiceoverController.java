@@ -85,6 +85,10 @@ public class VoiceoverController extends BaseVideoController {
             var deleted = producer.sendAndReceive(VoiceoverRequest.Delete.builder().id(id).build())
                     .get(brokerTimeout, TimeUnit.SECONDS);
             if (deleted.isSuccess()) {
+                String targetId = targetId(voiceover);
+                if (targetId != null) {
+                    deleteAudioTrack(targetId, String.valueOf(id));
+                }
                 deleteMedia(primaryKey(voiceover), voiceover.subtitleKey());
             }
             return toResponse(deleted);
@@ -144,23 +148,44 @@ public class VoiceoverController extends BaseVideoController {
             }
             boolean hasVideo = dto.getVideoKey() != null && !dto.getVideoKey().isBlank();
             boolean hasAudio = dto.getAudioKey() != null && !dto.getAudioKey().isBlank();
-            if (!hasVideo && !hasAudio) {
-                return badRequest(voiceover.requestId(), "videoKey or audioKey is required");
+            boolean hasSubtitle = dto.getSubtitleKey() != null && !dto.getSubtitleKey().isBlank();
+            boolean hasMedia = hasVideo || hasAudio;
+            if (!hasMedia && !hasSubtitle) {
+                return badRequest(voiceover.requestId(), "videoKey, audioKey or subtitleKey is required");
             }
 
             Map<String, Object> updates = new HashMap<>();
-            updates.put("videoKey", hasVideo ? dto.getVideoKey() : null);
-            updates.put("audioKey", hasAudio ? dto.getAudioKey() : null);
-            updates.put("subtitleKey", dto.getSubtitleKey());
+            // a media replacement switches the storage kind, so the counterpart is cleared;
+            // a subtitle-only update leaves the existing audio/video untouched
+            if (hasVideo) {
+                updates.put("videoKey", dto.getVideoKey());
+                updates.put("audioKey", null);
+            } else if (hasAudio) {
+                updates.put("audioKey", dto.getAudioKey());
+                updates.put("videoKey", null);
+            }
+            if (hasSubtitle || !hasMedia) {
+                updates.put("subtitleKey", dto.getSubtitleKey());
+            }
 
             var updated = producer.sendAndReceive(VoiceoverRequest.Update.builder().id(id).updates(updates).build())
                     .get(brokerTimeout, TimeUnit.SECONDS);
             if (updated.isSuccess()) {
                 String oldPrimary = primaryKey(voiceover);
-                String newPrimary = hasVideo ? dto.getVideoKey() : dto.getAudioKey();
-                deleteMedia(Objects.equals(oldPrimary, newPrimary) ? null : oldPrimary,
-                        Objects.equals(voiceover.subtitleKey(), dto.getSubtitleKey())
-                                ? null : voiceover.subtitleKey());
+                if (hasMedia) {
+                    String newPrimary = hasVideo ? dto.getVideoKey() : dto.getAudioKey();
+                    String targetId = targetId(voiceover);
+                    if (targetId != null) {
+                        // the dub is remuxed into an HLS audio rendition and selectable in the player
+                        packageAudio(targetId, newPrimary, String.valueOf(id),
+                                voiceover.language(), voiceover.name());
+                    }
+                    deleteMedia(Objects.equals(oldPrimary, newPrimary) ? null : oldPrimary,
+                            Objects.equals(voiceover.subtitleKey(), dto.getSubtitleKey())
+                                    ? null : voiceover.subtitleKey());
+                } else if (!Objects.equals(voiceover.subtitleKey(), dto.getSubtitleKey())) {
+                    deleteMedia(null, voiceover.subtitleKey());
+                }
             }
             return toResponse(updated);
         } catch (TimeoutException e) {
@@ -208,6 +233,14 @@ public class VoiceoverController extends BaseVideoController {
             return voiceover.videoKey();
         }
         return voiceover.audioKey() == null || voiceover.audioKey().isBlank() ? null : voiceover.audioKey();
+    }
+
+    /** Movie/episode the voiceover belongs to, namespaced the same way as HLS folders. */
+    private static String targetId(VideoResponse.VoiceoverSingle voiceover) {
+        if (voiceover.movieId() != null) {
+            return "movie-" + voiceover.movieId();
+        }
+        return voiceover.episodeId() != null ? "episode-" + voiceover.episodeId() : null;
     }
 
     public record VoiceoverUploadUrls(String mediaType, String key, String uploadUrl,

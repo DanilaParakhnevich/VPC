@@ -9,6 +9,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -87,6 +88,15 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .build());
     }
 
+    /** Presigns a .vtt upload for a standalone subtitle record. */
+    public CompletableFuture<MediaResponse> createSubtitleUploadUrl(Long subtitleId)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.CREATE_SUBTITLE_UPLOAD)
+                .objectId(String.valueOf(subtitleId))
+                .build());
+    }
+
     public CompletableFuture<MediaResponse> processImage(String key) throws JsonProcessingException {
         return send(MediaRequest.builder()
                 .operation(MediaRequest.Operation.PROCESS_IMAGE)
@@ -124,6 +134,63 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .operation(MediaRequest.Operation.DELETE)
                 .audioKey(audioKey)
                 .subtitleKey(subtitleKey)
+                .build());
+    }
+
+    /** Starts background HLS packaging of the uploaded movie/episode video. */
+    public CompletableFuture<MediaResponse> packageVideo(String objectId, String sourceKey)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.PACKAGE_VIDEO)
+                .objectId(objectId)
+                .audioKey(sourceKey)
+                .build());
+    }
+
+    /** Extracts a dub audio track into an HLS rendition of the given movie/episode. */
+    public CompletableFuture<MediaResponse> packageAudio(String objectId, String sourceKey,
+                                                         String variantId, String language, String title)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.PACKAGE_AUDIO)
+                .objectId(objectId)
+                .audioKey(sourceKey)
+                .variantId(variantId)
+                .language(language)
+                .title(title)
+                .build());
+    }
+
+    public CompletableFuture<MediaResponse> hlsStatus(String objectId) throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.HLS_STATUS)
+                .objectId(objectId)
+                .build());
+    }
+
+    public CompletableFuture<MediaResponse> deleteHls(String objectId) throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.DELETE_HLS)
+                .objectId(objectId)
+                .build());
+    }
+
+    public CompletableFuture<MediaResponse> deleteAudioTrack(String objectId, String variantId)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.DELETE_AUDIO)
+                .objectId(objectId)
+                .variantId(variantId)
+                .build());
+    }
+
+    /** Signs the primary object (optional) plus every given subtitle key in one call. */
+    public CompletableFuture<MediaResponse> createDownloadUrls(String audioKey, List<String> subtitleKeys)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.CREATE_DOWNLOAD)
+                .audioKey(audioKey)
+                .subtitleKeys(subtitleKeys)
                 .build());
     }
 

@@ -17,7 +17,10 @@ public record MediaResponse(
         ResponseCode responseCode,
         List<MediaUrl> urls,
         Long durationSeconds,
-        String message
+        String message,
+        /** HLS packaging state: NONE, PROCESSING, READY or FAILED. */
+        String hlsState,
+        Integer hlsProgress
 ) {
     public MediaResponse {
         if (responseCode == null) responseCode = ResponseCode.OK;
@@ -43,7 +46,9 @@ public record MediaResponse(
         AUDIO,
         SUBTITLE,
         VIDEO,
-        PHOTO
+        PHOTO,
+        /** HLS master playlist (public URL, no signature needed). */
+        HLS
     }
 
     @Getter
