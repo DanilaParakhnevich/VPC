@@ -20,11 +20,17 @@ public record MediaRequest(
         String audioKey,
         String subtitleKey,
         Boolean withSubtitles,
+        /** Output size for PROCESS_IMAGE: avatar, cover, poster, backdrop, thumb or photo. */
+        String preset,
         /** Voiceover id used as the HLS audio rendition id (PACKAGE_AUDIO / DELETE_AUDIO). */
         String variantId,
         String language,
         String title,
-        List<String> subtitleKeys
+        List<String> subtitleKeys,
+        /** Archive name (without extension) for EXPORT_COLLECTION. */
+        String archiveName,
+        /** Tracks of the release archive; tags are written into each remuxed audio entry. */
+        List<ExportEntry> exportEntries
 ) {
     public MediaRequest {
         if (requestId == null) requestId = UUID.randomUUID().toString();
@@ -37,10 +43,15 @@ public record MediaRequest(
         CREATE_DOWNLOAD,
         DELETE,
         PROBE,
-        /** Builds a JPEG thumbnail (max 640px wide) from the image at audioKey. */
+        /** Resizes and re-encodes the image at audioKey to the size named by preset. */
         PROCESS_IMAGE,
         /** Extracts a JPEG poster frame from the video at audioKey. */
         PROCESS_VIDEO,
+        /**
+         * Converts the uncompressed audio (WAV/AIFF) at audioKey to FLAC without quality loss
+         * and asynchronously swaps the audio key of the track (objectId) to the converted copy.
+         */
+        COMPRESS_AUDIO,
         /**
          * Transcodes the uploaded source video at audioKey into a video-only HLS playlist
          * plus one HLS audio rendition for the original soundtrack. Deletes the source
@@ -57,7 +68,31 @@ public record MediaRequest(
         /** Deletes every HLS object of the target (master, playlists, segments, manifest). */
         DELETE_HLS,
         /** Removes one HLS audio rendition and rebuilds the master playlist. */
-        DELETE_AUDIO
+        DELETE_AUDIO,
+        /**
+         * Builds a ZIP archive (archiveName) with every track of exportEntries, writing
+         * title/artist/album/track tags into each file, and stores it under exports/.
+         */
+        EXPORT_COLLECTION,
+        /** Returns the EXPORT_COLLECTION state and a presigned archive URL once it is ready. */
+        EXPORT_STATUS
+    }
+
+    /**
+     * One audio entry of a release archive. {@code fileName} is the name shown in the
+     * archive without an extension; tags are applied with ffmpeg stream copy.
+     */
+    public record ExportEntry(
+            String audioKey,
+            String fileName,
+            String title,
+            String artist,
+            String album,
+            String albumArtist,
+            String genre,
+            Integer trackNumber,
+            String date
+    ) {
     }
 
     public enum MediaKind {

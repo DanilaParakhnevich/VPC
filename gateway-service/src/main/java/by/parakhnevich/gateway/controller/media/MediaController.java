@@ -93,26 +93,30 @@ public class MediaController {
         }
     }
 
-    @Operation(summary = "Build a JPEG thumbnail (max 640px wide) from an uploaded image",
-            description = "Stores the thumbnail as a public object and returns its permanent publicUrl")
+    @Operation(summary = "Build a square 640px JPEG preview from an uploaded image",
+            description = "Shortcut for preset=thumb. Stores the preview as a public object "
+                    + "and returns its permanent publicUrl")
     @PostMapping("/thumbnails")
     public ResponseEntity<?> thumbnail(@RequestParam String key) {
-        return processed("thumbnail", key, true);
+        return processImage(key, "thumb", false);
     }
 
-    @Operation(summary = "Extract a JPEG poster frame from an uploaded video",
-            description = "Uses ffmpeg, stores the poster as a public object and returns its permanent publicUrl")
-    @PostMapping("/posters")
-    public ResponseEntity<?> poster(@RequestParam String key) {
-        return processed("poster", key, false);
-    }
-
-    private ResponseEntity<?> processed(String operation, String key, boolean image) {
+    @Operation(summary = "Resize and compress an uploaded image to a preset",
+            description = "Presets: avatar 512x512, cover 1024x1024, poster 600x900, "
+                    + "backdrop 1600x900, thumb 640x640 (center-cropped) and photo max 2048px "
+                    + "(full frame). Set deleteSource=true to remove the upload after processing.")
+    @PostMapping("/images/process")
+    public ResponseEntity<?> processImage(
+            @Parameter(description = "S3 key returned by the upload-url endpoint") @RequestParam String key,
+            @Parameter(description = "avatar, cover, poster, backdrop, thumb or photo")
+            @RequestParam(defaultValue = "photo") String preset,
+            @Parameter(description = "Delete the uploaded original once processing succeeds")
+            @RequestParam(defaultValue = "false") boolean deleteSource) {
         if (key == null || key.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "key is required"));
         }
         try {
-            var media = (image ? mediaProducer.processImage(key) : mediaProducer.processVideo(key))
+            var media = mediaProducer.processImage(key, preset)
                     .get(mediaTimeout, TimeUnit.SECONDS);
             if (!media.isSuccess()) {
                 return ResponseEntity.status(media.responseCode().getCode()).body(media);
@@ -122,17 +126,58 @@ public class MediaController {
                     .findFirst()
                     .orElse(null);
             if (processed == null) {
-                LOGGER.error("media-service returned no URL for {}", operation);
+                LOGGER.error("media-service returned no URL for image preset {}", preset);
                 return ResponseEntity.internalServerError()
-                        .body(Map.of("message", "media-service returned no " + operation));
+                        .body(Map.of("message", "media-service returned no processed image"));
+            }
+            if (deleteSource && !key.equals(processed.key())) {
+                mediaProducer.delete(key, null).whenComplete((deleted, error) -> {
+                    if (error != null) {
+                        LOGGER.warn("Cannot delete source image {}", key, error);
+                    }
+                });
             }
             return ResponseEntity.ok(new ProcessedImage(processed.key(), processed.url(),
-                    processed.publicUrl(), processed.expiresIn()));
+                    processed.publicUrl(), processed.expiresIn(),
+                    processed.width(), processed.height()));
         } catch (TimeoutException e) {
-            LOGGER.error("Timeout for {}", operation, e);
+            LOGGER.error("Timeout for image preset {}", preset, e);
             return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
         } catch (Exception e) {
-            LOGGER.error("Error for {}", operation, e);
+            LOGGER.error("Error for image preset {}", preset, e);
+            return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    @Operation(summary = "Extract a JPEG poster frame from an uploaded video",
+            description = "Uses ffmpeg, stores the poster as a public object and returns its permanent publicUrl")
+    @PostMapping("/posters")
+    public ResponseEntity<?> poster(@RequestParam String key) {
+        if (key == null || key.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "key is required"));
+        }
+        try {
+            var media = mediaProducer.processVideo(key).get(mediaTimeout, TimeUnit.SECONDS);
+            if (!media.isSuccess()) {
+                return ResponseEntity.status(media.responseCode().getCode()).body(media);
+            }
+            var processed = media.urls().stream()
+                    .filter(url -> url.type() == MediaResponse.MediaUrlType.PHOTO)
+                    .findFirst()
+                    .orElse(null);
+            if (processed == null) {
+                LOGGER.error("media-service returned no URL for poster");
+                return ResponseEntity.internalServerError()
+                        .body(Map.of("message", "media-service returned no poster"));
+            }
+            return ResponseEntity.ok(new ProcessedImage(processed.key(), processed.url(),
+                    processed.publicUrl(), processed.expiresIn(),
+                    processed.width(), processed.height()));
+        } catch (TimeoutException e) {
+            LOGGER.error("Timeout for poster", e);
+            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).build();
+        } catch (Exception e) {
+            LOGGER.error("Error for poster", e);
             return ResponseEntity.internalServerError().build();
         }
     }
@@ -141,6 +186,7 @@ public class MediaController {
                                  String contentType, long expiresIn) {
     }
 
-    public record ProcessedImage(String key, String url, String publicUrl, long expiresIn) {
+    public record ProcessedImage(String key, String url, String publicUrl, long expiresIn,
+                                 Integer width, Integer height) {
     }
 }

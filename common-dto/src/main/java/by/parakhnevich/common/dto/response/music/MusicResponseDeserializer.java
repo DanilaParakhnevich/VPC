@@ -29,6 +29,7 @@ public class MusicResponseDeserializer extends JsonDeserializer<MusicResponse> {
                 case "MUSICIAN" -> p.getCodec().treeToValue(node, MusicResponse.MusicianSingle.class);
                 case "COLLECTION" -> p.getCodec().treeToValue(node, MusicResponse.CollectionSingle.class);
                 case "PLAYLIST" -> p.getCodec().treeToValue(node, MusicResponse.PlaylistSingle.class);
+                case "COLLECTION_EXPORT" -> p.getCodec().treeToValue(node, MusicResponse.CollectionExport.class);
                 case "DELETED" -> p.getCodec().treeToValue(node, MusicResponse.Deleted.class);
                 default -> throw JsonMappingException.from(p, "Unknown music entity: " + entity);
             };

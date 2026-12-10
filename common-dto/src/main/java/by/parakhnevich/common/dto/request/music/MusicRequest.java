@@ -33,6 +33,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = CollectionRequest.GetAll.class, name = "COLLECTION_GET_ALL"),
         @JsonSubTypes.Type(value = CollectionRequest.Update.class, name = "COLLECTION_UPDATE"),
         @JsonSubTypes.Type(value = CollectionRequest.Delete.class, name = "COLLECTION_DELETE"),
+        @JsonSubTypes.Type(value = CollectionRequest.Export.class, name = "COLLECTION_EXPORT"),
         @JsonSubTypes.Type(value = PlaylistRequest.Create.class, name = "PLAYLIST_CREATE"),
         @JsonSubTypes.Type(value = PlaylistRequest.GetById.class, name = "PLAYLIST_GET_BY_ID"),
         @JsonSubTypes.Type(value = PlaylistRequest.GetByOwner.class, name = "PLAYLIST_GET_BY_OWNER"),

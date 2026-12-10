@@ -63,6 +63,7 @@ public class MusicRequestConsumer {
                     case CollectionRequest.GetAll getAll -> collectionService.getAll(getAll);
                     case CollectionRequest.GetById getById -> collectionService.getById(getById);
                     case CollectionRequest.Update update -> collectionService.update(update);
+                    case CollectionRequest.Export export -> collectionService.export(export);
                 };
                 case GenreRequest g -> switch (g) {
                     case GenreRequest.Create create -> genreService.create(create);

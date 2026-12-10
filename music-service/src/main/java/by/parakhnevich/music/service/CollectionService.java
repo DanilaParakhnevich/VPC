@@ -2,7 +2,10 @@ package by.parakhnevich.music.service;
 
 import by.parakhnevich.common.dto.request.music.CollectionRequest;
 import by.parakhnevich.common.dto.response.music.MusicResponse;
+import by.parakhnevich.music.domain.entity.Band;
 import by.parakhnevich.music.domain.entity.Collection;
+import by.parakhnevich.music.domain.entity.Genre;
+import by.parakhnevich.music.domain.entity.Track;
 import by.parakhnevich.music.repository.CollectionRepository;
 import by.parakhnevich.music.repository.TrackRepository;
 import by.parakhnevich.music.service.exception.BadRequestException;
@@ -13,6 +16,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +98,37 @@ public class CollectionService {
         }
 
         return collectionMapper.toSingle(req.requestId(), collection);
+    }
+
+    public MusicResponse.CollectionExport export(CollectionRequest.Export req) {
+        var collection = collectionRepository.findByIdOptional(req.id())
+                .orElseThrow(() -> new NotFoundException("Collection " + req.id() + " not found"));
+
+        // there is no explicit ordering column, so the archive follows the creation order
+        List<MusicResponse.ExportTrack> tracks = (collection.getTracks() == null
+                ? List.<Track>of()
+                : collection.getTracks()).stream()
+                .sorted(Comparator.comparing(track -> track.getId() == null ? Long.MAX_VALUE : track.getId()))
+                .map(track -> new MusicResponse.ExportTrack(
+                        track.getTitle(),
+                        track.getTrackPathId(),
+                        track.getDuration(),
+                        track.getBands() == null ? List.of()
+                                : track.getBands().stream().map(Band::getName).toList(),
+                        track.getGenres() == null ? List.of()
+                                : track.getGenres().stream().map(Genre::getTitle).toList()))
+                .toList();
+
+        return MusicResponse.CollectionExport.builder()
+                .requestId(req.requestId())
+                .id(collection.getId())
+                .title(collection.getTitle())
+                .description(collection.getDescription())
+                .collectionType(collection.getCollectionType() == null
+                        ? null : collection.getCollectionType().name())
+                .createdAt(collection.getCreatedAt())
+                .tracks(tracks)
+                .build();
     }
 
     @Transactional

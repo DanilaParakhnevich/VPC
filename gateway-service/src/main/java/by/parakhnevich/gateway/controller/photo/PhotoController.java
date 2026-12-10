@@ -77,8 +77,9 @@ public class PhotoController extends BasePhotoController {
     }
 
     @Operation(summary = "Create photo for the current user",
-            description = "When imageKey is provided and thumbnailUrl is empty, a 640px JPEG thumbnail "
-                    + "is generated automatically")
+            description = "When imageKey is provided, the image is recompressed to max 2048px, the "
+                    + "original upload is deleted, and a square 640px preview is generated unless "
+                    + "thumbnailUrl is supplied")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Created"),
             @ApiResponse(responseCode = "400", description = "imageUrl is missing", content = @Content),
@@ -94,10 +95,29 @@ public class PhotoController extends BasePhotoController {
             return badRequest("imageUrl is required");
         }
 
+        String imageKey = dto.getImageKey();
+        String imageUrl = dto.getImageUrl();
+        Integer width = dto.getWidth();
+        Integer height = dto.getHeight();
         String thumbnailUrl = dto.getThumbnailUrl();
+
+        // Gallery uploads are re-encoded server-side, so huge originals never reach the
+        // lightbox and the stored key always points at the compressed copy.
+        String originalKey = imageKey;
+        var main = processImage(imageKey, "photo");
+        if (main != null) {
+            imageKey = main.key();
+            imageUrl = main.publicUrl() != null ? main.publicUrl() : main.url();
+            width = main.width() != null ? main.width() : width;
+            height = main.height() != null ? main.height() : height;
+        }
+
         if ((thumbnailUrl == null || thumbnailUrl.isBlank())
-                && dto.getImageKey() != null && !dto.getImageKey().isBlank()) {
-            thumbnailUrl = generateThumbnail(dto.getImageKey());
+                && imageKey != null && !imageKey.isBlank()) {
+            thumbnailUrl = generateThumbnail(imageKey);
+        }
+        if (main != null && originalKey != null && !originalKey.equals(imageKey)) {
+            deleteMedia(originalKey);
         }
 
         var req = PhotoItemRequest.Create.builder()
@@ -105,11 +125,11 @@ public class PhotoController extends BasePhotoController {
                 .albumId(dto.getAlbumId())
                 .title(dto.getTitle())
                 .description(dto.getDescription())
-                .imageKey(dto.getImageKey())
-                .imageUrl(dto.getImageUrl())
+                .imageKey(imageKey)
+                .imageUrl(imageUrl)
                 .thumbnailUrl(thumbnailUrl)
-                .width(dto.getWidth())
-                .height(dto.getHeight())
+                .width(width)
+                .height(height)
                 .takenAt(dto.getTakenAt())
                 .build();
         return execute("createPhoto", () -> producer.sendAndReceive(req));
@@ -243,22 +263,33 @@ public class PhotoController extends BasePhotoController {
         }
     }
 
-    private String generateThumbnail(String imageKey) {
+    private MediaResponse.MediaUrl processImage(String imageKey, String preset) {
+        if (imageKey == null || imageKey.isBlank()) {
+            return null;
+        }
         try {
-            var media = mediaProducer.processImage(imageKey).get(mediaTimeout, TimeUnit.SECONDS);
+            var media = mediaProducer.processImage(imageKey, preset)
+                    .get(mediaTimeout, TimeUnit.SECONDS);
             if (!media.isSuccess()) {
-                LOGGER.warn("Thumbnail generation failed for {}: {}", imageKey, media.message());
+                LOGGER.warn("Image processing ({}) failed for {}: {}", preset, imageKey, media.message());
                 return null;
             }
             return media.urls().stream()
                     .filter(url -> url.type() == MediaResponse.MediaUrlType.PHOTO)
                     .findFirst()
-                    .map(url -> url.publicUrl() != null ? url.publicUrl() : url.url())
                     .orElse(null);
         } catch (Exception e) {
-            LOGGER.warn("Cannot generate thumbnail for " + imageKey, e);
+            LOGGER.warn("Cannot process image " + imageKey + " as " + preset, e);
             return null;
         }
+    }
+
+    private String generateThumbnail(String imageKey) {
+        var thumbnail = processImage(imageKey, "thumb");
+        if (thumbnail == null) {
+            return null;
+        }
+        return thumbnail.publicUrl() != null ? thumbnail.publicUrl() : thumbnail.url();
     }
 
     private void deleteMedia(String key) {

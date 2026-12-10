@@ -1,10 +1,14 @@
 package by.parakhnevich.media.service;
 
 import by.parakhnevich.common.dto.request.media.MediaRequest;
+import by.parakhnevich.common.dto.request.music.TrackRequest;
 import by.parakhnevich.common.dto.response.media.MediaResponse;
 import by.parakhnevich.common.dto.response.media.MediaResponse.MediaUrlType;
 import by.parakhnevich.media.service.exception.BadRequestException;
 import by.parakhnevich.media.utils.CustomObjectMapper;
+import com.drew.imaging.ImageMetadataReader;
+import com.drew.metadata.exif.ExifIFD0Directory;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
@@ -13,6 +17,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.eclipse.microprofile.reactive.messaging.Channel;
+import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jboss.logging.Logger;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -29,11 +35,14 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
@@ -41,6 +50,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -53,8 +63,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Created by agallochum on 2026-12-08
@@ -111,6 +124,8 @@ public class MediaStorageService {
     String accessKey;
     @ConfigProperty(name = "media.s3.secret-key", defaultValue = "any")
     String secretKey;
+    @ConfigProperty(name = "media.image.jpeg-quality", defaultValue = "0.85")
+    double imageJpegQuality;
 
     @ConfigProperty(name = "media.hls.enabled", defaultValue = "true")
     boolean hlsEnabled;
@@ -135,11 +150,38 @@ public class MediaStorageService {
     @ConfigProperty(name = "media.hls.transcode-threads", defaultValue = "1")
     int hlsTranscodeThreads;
 
+    @ConfigProperty(name = "media.audio.compress-enabled", defaultValue = "true")
+    boolean audioCompressEnabled;
+    @ConfigProperty(name = "media.audio.compress-level", defaultValue = "8")
+    int audioCompressLevel;
+    @ConfigProperty(name = "media.audio.compress-timeout-seconds", defaultValue = "1800")
+    long audioCompressTimeoutSeconds;
+    @ConfigProperty(name = "media.audio.compress-threads", defaultValue = "1")
+    int audioCompressThreads;
+    @ConfigProperty(name = "media.audio.swap-timeout-minutes", defaultValue = "10")
+    long swapTimeoutMinutes;
+
+    @ConfigProperty(name = "media.export.enabled", defaultValue = "true")
+    boolean exportEnabled;
+    @ConfigProperty(name = "media.export.threads", defaultValue = "1")
+    int exportThreads;
+    @ConfigProperty(name = "media.export.track-timeout-seconds", defaultValue = "900")
+    long exportTrackTimeoutSeconds;
+
+    @Inject
+    @Channel("music-request")
+    Emitter<String> musicRequestEmitter;
+
     @Inject
     CustomObjectMapper objectMapper;
 
     private final Map<String, S3Presigner> presigners = new ConcurrentHashMap<>();
+    private final Map<String, PendingSwap> pendingSwaps = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> activeExports = new ConcurrentHashMap<>();
     private ExecutorService transcodeExecutor;
+    private ExecutorService compressExecutor;
+    private ExecutorService exportExecutor;
+    private ScheduledExecutorService swapTimeoutExecutor;
 
     @PostConstruct
     void initPresigners() {
@@ -158,11 +200,35 @@ public class MediaStorageService {
             thread.setDaemon(true);
             return thread;
         });
+        compressExecutor = Executors.newFixedThreadPool(Math.max(1, audioCompressThreads), runnable -> {
+            var thread = new Thread(runnable, "flac-compressor");
+            thread.setDaemon(true);
+            return thread;
+        });
+        exportExecutor = Executors.newFixedThreadPool(Math.max(1, exportThreads), runnable -> {
+            var thread = new Thread(runnable, "release-exporter");
+            thread.setDaemon(true);
+            return thread;
+        });
+        swapTimeoutExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            var thread = new Thread(runnable, "flac-swap-timeout");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     void shutdown(@Observes ShutdownEvent event) {
         if (transcodeExecutor != null) {
             transcodeExecutor.shutdownNow();
+        }
+        if (compressExecutor != null) {
+            compressExecutor.shutdownNow();
+        }
+        if (exportExecutor != null) {
+            exportExecutor.shutdownNow();
+        }
+        if (swapTimeoutExecutor != null) {
+            swapTimeoutExecutor.shutdownNow();
         }
     }
 
@@ -355,41 +421,137 @@ public class MediaStorageService {
     }
 
     /**
-     * Downloads an uploaded image, scales it down to at most 640px wide and stores the
-     * JPEG thumbnail under the anonymous-read photo/ prefix. Only formats supported by
-     * ImageIO (JPEG, PNG, GIF, BMP) are understood; WebP needs an extra codec.
+     * Downloads an uploaded image, resizes it to the requested preset (square/2:3/16:9
+     * presets are center-cropped, {@code photo} keeps the full frame) and stores the
+     * JPEG under the anonymous-read photo/ prefix.
      */
-    public List<MediaResponse.MediaUrl> processImage(String key) {
+    public List<MediaResponse.MediaUrl> processImage(String key, String presetName) {
         requireKey(key);
+        ImagePreset preset = ImagePreset.from(presetName);
         try (var object = s3Client.getObject(r -> r.bucket(bucket).key(key))) {
-            var source = ImageIO.read(object);
+            byte[] original = object.readAllBytes();
+            var source = ImageIO.read(new ByteArrayInputStream(original));
             if (source == null) {
                 throw new BadRequestException("Unsupported image format: " + key);
             }
-            int width = Math.min(640, source.getWidth());
-            int height = Math.max(1, Math.round(source.getHeight() * (width / (float) source.getWidth())));
-            var scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-            Graphics2D graphics = scaled.createGraphics();
-            try {
-                graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                        RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                // JPEG has no alpha; paint transparent areas white instead of black
-                graphics.setColor(Color.WHITE);
-                graphics.fillRect(0, 0, width, height);
-                graphics.drawImage(source, 0, 0, width, height, null);
-            } finally {
-                graphics.dispose();
-            }
-            var bytes = new ByteArrayOutputStream();
-            if (!ImageIO.write(scaled, "jpg", bytes)) {
-                throw new BadRequestException("Cannot encode thumbnail for " + key);
-            }
-            return List.of(storeProcessed("photo/thumbnails/", bytes.toByteArray()));
+            source = applyOrientation(source, exifOrientation(original));
+            var resized = resize(source, preset);
+            var bytes = encodeJpeg(resized);
+            return List.of(storeProcessed(preset.prefix(), bytes, resized.getWidth(), resized.getHeight()));
         } catch (BadRequestException e) {
             throw e;
         } catch (Exception e) {
             LOGGER.warnf(e, "Cannot process image %s", key);
             throw new BadRequestException("Cannot process image " + key + ": " + e.getMessage());
+        }
+    }
+
+    /** Browsers honour EXIF orientation; ImageIO does not, so rotate before stripping it. */
+    private int exifOrientation(byte[] original) {
+        try {
+            var metadata = ImageMetadataReader.readMetadata(new ByteArrayInputStream(original));
+            var directory = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
+            if (directory != null && directory.containsTag(ExifIFD0Directory.TAG_ORIENTATION)) {
+                return directory.getInt(ExifIFD0Directory.TAG_ORIENTATION);
+            }
+        } catch (Exception e) {
+            LOGGER.debugf(e, "No EXIF metadata");
+        }
+        return 1;
+    }
+
+    private BufferedImage applyOrientation(BufferedImage source, int orientation) {
+        if (orientation <= 1 || orientation > 8) {
+            return source;
+        }
+        int width = source.getWidth();
+        int height = source.getHeight();
+        boolean swap = orientation >= 5;
+        var rotated = new BufferedImage(swap ? height : width, swap ? width : height,
+                BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int rgb = source.getRGB(x, y);
+                switch (orientation) {
+                    case 2 -> rotated.setRGB(width - 1 - x, y, rgb);
+                    case 3 -> rotated.setRGB(width - 1 - x, height - 1 - y, rgb);
+                    case 4 -> rotated.setRGB(x, height - 1 - y, rgb);
+                    case 5 -> rotated.setRGB(y, x, rgb);
+                    case 6 -> rotated.setRGB(height - 1 - y, x, rgb);
+                    case 7 -> rotated.setRGB(height - 1 - y, width - 1 - x, rgb);
+                    case 8 -> rotated.setRGB(y, width - 1 - x, rgb);
+                    default -> {
+                    }
+                }
+            }
+        }
+        return rotated;
+    }
+
+    private BufferedImage resize(BufferedImage source, ImagePreset preset) {
+        BufferedImage framed = preset.crop() ? centerCrop(source, preset.width(), preset.height()) : source;
+
+        int maxWidth = Math.min(preset.width(), framed.getWidth());
+        int maxHeight = Math.min(preset.height(), framed.getHeight());
+        double scale = Math.min(1, Math.min(
+                maxWidth / (double) framed.getWidth(),
+                maxHeight / (double) framed.getHeight()));
+        int width = Math.max(1, (int) Math.round(framed.getWidth() * scale));
+        int height = Math.max(1, (int) Math.round(framed.getHeight() * scale));
+
+        // halve large images step by step before the final draw: a single bilinear
+        // downscale from 6000px loses noticeably more detail than progressive halving
+        BufferedImage step = framed;
+        while (step.getWidth() / 2 >= width && step.getHeight() / 2 >= height) {
+            step = drawTo(step, step.getWidth() / 2, step.getHeight() / 2);
+        }
+        return drawTo(step, width, height);
+    }
+
+    private BufferedImage centerCrop(BufferedImage source, int targetWidth, int targetHeight) {
+        double targetRatio = targetWidth / (double) targetHeight;
+        int width = source.getWidth();
+        int height = source.getHeight();
+        if (width / (double) height > targetRatio) {
+            width = Math.max(1, (int) Math.round(height * targetRatio));
+        } else {
+            height = Math.max(1, (int) Math.round(width / targetRatio));
+        }
+        int x = (source.getWidth() - width) / 2;
+        int y = (source.getHeight() - height) / 2;
+        return source.getSubimage(x, y, width, height);
+    }
+
+    private BufferedImage drawTo(BufferedImage source, int width, int height) {
+        var scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = scaled.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            // JPEG has no alpha; paint transparent areas white instead of black
+            graphics.setColor(Color.WHITE);
+            graphics.fillRect(0, 0, width, height);
+            graphics.drawImage(source, 0, 0, width, height, null);
+        } finally {
+            graphics.dispose();
+        }
+        return scaled;
+    }
+
+    private byte[] encodeJpeg(BufferedImage image) throws IOException {
+        var writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+        try {
+            var params = writer.getDefaultWriteParam();
+            params.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+            params.setCompressionQuality((float) Math.min(1, Math.max(0.1, imageJpegQuality)));
+            var bytes = new ByteArrayOutputStream();
+            try (var output = ImageIO.createImageOutputStream(bytes)) {
+                writer.setOutput(output);
+                writer.write(null, new IIOImage(image, null, null), params);
+            }
+            return bytes.toByteArray();
+        } finally {
+            writer.dispose();
         }
     }
 
@@ -455,11 +617,390 @@ public class MediaStorageService {
     }
 
     private MediaResponse.MediaUrl storeProcessed(String prefix, byte[] bytes) {
+        return storeProcessed(prefix, bytes, null, null);
+    }
+
+    private MediaResponse.MediaUrl storeProcessed(String prefix, byte[] bytes,
+                                                  Integer width, Integer height) {
         var key = prefix + UUID.randomUUID() + ".jpg";
         s3Client.putObject(
                 r -> r.bucket(bucket).key(key).contentType("image/jpeg").build(),
                 RequestBody.fromBytes(bytes));
-        return presignGet(key, MediaUrlType.PHOTO);
+        return presignGet(key, MediaUrlType.PHOTO).withWidth(width).withHeight(height);
+    }
+
+    // ---------------------------------------------------------------------
+    // Lossless audio compression: WAV/AIFF attachments become FLAC
+    // ---------------------------------------------------------------------
+
+    /**
+     * Queues a background FLAC conversion of an uncompressed attachment. Already
+     * compressed formats (MP3, M4A, OGG, FLAC) cannot be compressed without quality
+     * loss, so they are skipped. The track key is swapped only after the converted
+     * object is uploaded, and the source is deleted only after music-service confirms
+     * the swap (expected-key update, so a concurrently replaced track is never touched).
+     */
+    public MediaResponse compressAudio(MediaRequest request) {
+        if (!audioCompressEnabled) {
+            throw new BadRequestException("Audio compression is disabled");
+        }
+        String sourceKey = request.audioKey();
+        requireKey(sourceKey);
+        long trackId = parseTrackId(request.objectId());
+        if (!isUncompressedAudio(sourceKey)) {
+            LOGGER.infof("FLAC: skipping %s (already compressed or not WAV/AIFF)", sourceKey);
+            return MediaResponse.builder().urls(List.of()).message("SKIPPED").build();
+        }
+        compressExecutor.submit(() -> convertToFlac(trackId, sourceKey));
+        return MediaResponse.builder().urls(List.of()).message("PROCESSING").build();
+    }
+
+    /**
+     * Runs on the music-response channel: either deletes the source object (the swap was
+     * applied) or the converted copy (the track now points to something else).
+     */
+    public void onMusicResponse(String payload) {
+        try {
+            JsonNode node = objectMapper.readTree(payload);
+            String requestId = node.path("requestId").asText(null);
+            if (requestId == null) {
+                return;
+            }
+            PendingSwap swap = pendingSwaps.remove(requestId);
+            if (swap == null) {
+                return;
+            }
+            boolean applied = "OK".equalsIgnoreCase(node.path("responseCode").asText(""))
+                    && swap.convertedKey().equals(node.path("trackPathId").asText(null));
+            if (applied) {
+                deleteObject(swap.sourceKey());
+                LOGGER.infof("FLAC: track %d now uses %s; deleted source %s",
+                        swap.trackId(), swap.convertedKey(), swap.sourceKey());
+            } else {
+                deleteObject(swap.convertedKey());
+                LOGGER.warnf("FLAC: track %d was not switched to %s (reply %s); removed the converted copy",
+                        swap.trackId(), swap.convertedKey(), node.path("responseCode").asText("?"));
+            }
+        } catch (Exception e) {
+            LOGGER.warnf(e, "FLAC: cannot handle a music-service reply");
+        }
+    }
+
+    private void convertToFlac(long trackId, String sourceKey) {
+        Path flac = null;
+        String convertedKey = null;
+        boolean swapSent = false;
+        try {
+            flac = Files.createTempFile("vpc-flac-", ".flac");
+            LOGGER.infof("FLAC: converting track %d source %s", trackId, sourceKey);
+            runFfmpeg(List.of(
+                    ffmpegPath, "-y", "-loglevel", "error", "-nostdin",
+                    "-i", presignGetUrl(sourceKey, internalEndpoint).toString(),
+                    "-map", "0:a:0",
+                    "-map_metadata", "0",
+                    "-c:a", "flac",
+                    "-compression_level", String.valueOf(audioCompressLevel),
+                    "-f", "flac",
+                    flac.toString()),
+                    audioCompressTimeoutSeconds);
+            if (Files.size(flac) == 0) {
+                throw new BadRequestException("ffmpeg produced an empty FLAC for " + sourceKey);
+            }
+
+            convertedKey = flacKeyFor(sourceKey);
+            String key = convertedKey;
+            s3Client.putObject(
+                    r -> r.bucket(bucket).key(key).contentType("audio/flac").build(),
+                    RequestBody.fromFile(flac));
+            requestTrackPathSwap(trackId, sourceKey, convertedKey);
+            swapSent = true;
+            LOGGER.infof("FLAC: track %d converted %s -> %s (%d bytes)",
+                    trackId, sourceKey, convertedKey, Files.size(flac));
+        } catch (Exception e) {
+            LOGGER.warnf(e, "FLAC: conversion failed for %s", sourceKey);
+            if (!swapSent && convertedKey != null) {
+                deleteObject(convertedKey);
+            }
+        } finally {
+            if (flac != null) {
+                try {
+                    Files.deleteIfExists(flac);
+                } catch (IOException ignored) {
+                    // temp cleanup is best-effort
+                }
+            }
+        }
+    }
+
+    private void requestTrackPathSwap(long trackId, String sourceKey, String convertedKey)
+            throws JsonProcessingException {
+        var request = TrackRequest.Update.builder()
+                .id(trackId)
+                .updates(Map.of("trackPathId", convertedKey))
+                .expectedTrackPathId(sourceKey)
+                .build();
+        pendingSwaps.put(request.requestId(), new PendingSwap(trackId, sourceKey, convertedKey));
+        swapTimeoutExecutor.schedule(() -> {
+            if (pendingSwaps.remove(request.requestId()) != null) {
+                // both objects are kept: the source is still referenced, the copy may be retried later
+                LOGGER.warnf("FLAC: no reply from music-service for track %d; kept %s and %s",
+                        trackId, sourceKey, convertedKey);
+            }
+        }, swapTimeoutMinutes, TimeUnit.MINUTES);
+        musicRequestEmitter.send(objectMapper.writeValueAsString(request));
+    }
+
+    private static long parseTrackId(String objectId) {
+        try {
+            return Long.parseLong(objectId);
+        } catch (Exception e) {
+            throw new BadRequestException("objectId (track id) is required");
+        }
+    }
+
+    private static boolean isUncompressedAudio(String key) {
+        String lower = key.toLowerCase();
+        return lower.endsWith(".wav") || lower.endsWith(".wave")
+                || lower.endsWith(".aif") || lower.endsWith(".aiff") || lower.endsWith(".aifc");
+    }
+
+    private static String flacKeyFor(String sourceKey) {
+        int slash = sourceKey.lastIndexOf('/');
+        String dir = slash >= 0 ? sourceKey.substring(0, slash + 1) : "";
+        return dir + UUID.randomUUID() + ".flac";
+    }
+
+    private record PendingSwap(long trackId, String sourceKey, String convertedKey) {
+    }
+
+    // ---------------------------------------------------------------------
+    // Release export: tagged audio files packed into a single ZIP
+    // ---------------------------------------------------------------------
+
+    /**
+     * Queues background packaging of a release: every entry is remuxed with ffmpeg
+     * (stream copy, no re-encode) with title/artist/album/track tags, then all files
+     * are zipped and stored under exports/collection/&lt;id&gt;/. Progress and the
+     * resulting key are kept in status.json and polled via EXPORT_STATUS.
+     */
+    public MediaResponse exportCollection(MediaRequest request) {
+        if (!exportEnabled) {
+            throw new BadRequestException("Release export is disabled");
+        }
+        String objectId = hlsObjectId(request.objectId());
+        List<MediaRequest.ExportEntry> entries = request.exportEntries() == null
+                ? List.of()
+                : request.exportEntries().stream()
+                        .filter(entry -> entry.audioKey() != null && !entry.audioKey().isBlank())
+                        .toList();
+        if (entries.isEmpty()) {
+            throw new BadRequestException("exportEntries are required");
+        }
+        String archiveName = sanitizeFileName(
+                request.archiveName() == null || request.archiveName().isBlank()
+                        ? "release-" + objectId : request.archiveName());
+
+        String prefix = exportPrefix(objectId);
+        if (activeExports.putIfAbsent(objectId, Boolean.TRUE) != null) {
+            return MediaResponse.builder().exportState("PROCESSING").exportProgress(0).build();
+        }
+        try {
+            deletePrefix(prefix + "archive/");
+            writeExportStatus(prefix, "PROCESSING", "queued", 0, null, entries.size());
+        } catch (Exception e) {
+            LOGGER.warnf(e, "Cannot initialise export status %s", prefix);
+        }
+        exportExecutor.submit(() -> runExport(prefix, archiveName, entries));
+        return MediaResponse.builder().exportState("PROCESSING").exportProgress(0).build();
+    }
+
+    public MediaResponse exportStatus(MediaRequest request) {
+        String objectId = hlsObjectId(request.objectId());
+        String prefix = exportPrefix(objectId);
+
+        JsonNode status = readJson(prefix + STATUS_FILE);
+        if (status == null) {
+            return MediaResponse.builder().exportState("NONE").build();
+        }
+        String state = status.path("state").asText("PROCESSING");
+        String message = status.hasNonNull("message") ? status.path("message").asText() : null;
+        Integer progress = status.hasNonNull("progress") ? status.path("progress").asInt() : null;
+        String archiveKey = status.hasNonNull("archiveKey") ? status.path("archiveKey").asText() : null;
+
+        List<MediaResponse.MediaUrl> urls = new ArrayList<>();
+        if ("READY".equals(state) && archiveKey != null) {
+            urls.add(presignGet(archiveKey, MediaUrlType.ARCHIVE));
+        }
+        return MediaResponse.builder()
+                .urls(urls)
+                .exportState(state)
+                .exportProgress(progress)
+                .message(message)
+                .build();
+    }
+
+    private void runExport(String prefix, String archiveName, List<MediaRequest.ExportEntry> entries) {
+        String objectId = prefix;
+        Path work = null;
+        int exported = 0;
+        try {
+            work = Files.createTempDirectory("vpc-export-");
+            Path tracksDir = Files.createDirectories(work.resolve("tracks"));
+            List<Path> tracks = new ArrayList<>();
+            int total = entries.size();
+
+            LOGGER.infof("EXPORT: packaging %d tracks into %s.zip", total, archiveName);
+            for (int i = 0; i < total; i++) {
+                var entry = entries.get(i);
+                Path file = exportTrack(entry, tracksDir, i + 1, total);
+                if (file != null) {
+                    tracks.add(file);
+                    exported++;
+                }
+                int progress = Math.round(100f * (i + 1) / total);
+                writeExportStatus(prefix, "PROCESSING",
+                        exported + " of " + total + " tracks packed", progress, null, total);
+            }
+            if (tracks.isEmpty()) {
+                throw new BadRequestException("No track could be exported");
+            }
+
+            Path zip = work.resolve("archive.zip");
+            try (var out = new ZipOutputStream(Files.newOutputStream(zip))) {
+                for (Path track : tracks) {
+                    out.putNextEntry(new ZipEntry(track.getFileName().toString()));
+                    Files.copy(track, out);
+                    out.closeEntry();
+                }
+            }
+
+            String archiveKey = prefix + "archive/" + UUID.randomUUID() + "/" + archiveName + ".zip";
+            s3Client.putObject(
+                    r -> r.bucket(bucket).key(archiveKey).contentType("application/zip").build(),
+                    RequestBody.fromFile(zip));
+            String message = exported == total
+                    ? "Ready"
+                    : exported + " of " + total + " tracks exported";
+            writeExportStatus(prefix, "READY", message, 100, archiveKey, total);
+            LOGGER.infof("EXPORT: %s packaged from %d of %d tracks (%d bytes)",
+                    archiveKey, exported, total, Files.size(zip));
+        } catch (Exception e) {
+            LOGGER.errorf(e, "EXPORT: failed for %s", objectId);
+            writeExportStatus(prefix, "FAILED", messageOf(e), 0, null, entries.size());
+        } finally {
+            activeExports.remove(exportObjectIdOf(prefix));
+            deleteDirectory(work);
+        }
+    }
+
+    private Path exportTrack(MediaRequest.ExportEntry entry, Path dir, int number, int total) {
+        String extension = audioExtension(entry.audioKey());
+        String base = sanitizeFileName(entry.fileName() == null || entry.fileName().isBlank()
+                ? "Track " + number : entry.fileName());
+        Path target = dir.resolve(base + "." + extension);
+        for (int suffix = 2; Files.exists(target); suffix++) {
+            target = dir.resolve(base + " (" + suffix + ")." + extension);
+        }
+
+        try {
+            List<String> command = new ArrayList<>(List.of(
+                    ffmpegPath, "-y", "-loglevel", "error", "-nostdin",
+                    "-i", presignGetUrl(entry.audioKey(), internalEndpoint).toString(),
+                    "-map", "0:a:0",
+                    "-map_metadata", "-1",
+                    "-c:a", "copy"));
+            addTag(command, "title", entry.title());
+            addTag(command, "artist", entry.artist());
+            addTag(command, "album", entry.album());
+            addTag(command, "album_artist", entry.albumArtist());
+            addTag(command, "genre", entry.genre());
+            addTag(command, "date", entry.date());
+            if (entry.trackNumber() != null) {
+                addTag(command, "track", entry.trackNumber() + "/" + total);
+            }
+            if ("mp3".equals(extension)) {
+                // ID3v2.3 is what most players and tag editors expect
+                command.add("-id3v2_version");
+                command.add("3");
+            }
+            command.add(target.toString());
+            runFfmpeg(command, exportTrackTimeoutSeconds);
+            if (Files.size(target) > 0) {
+                return target;
+            }
+        } catch (Exception e) {
+            LOGGER.warnf(e, "EXPORT: cannot tag %s; copying it as is", entry.audioKey());
+        }
+
+        // fallback: untagged copy keeps the release complete even for exotic containers
+        try {
+            Files.deleteIfExists(target);
+            try (var object = s3Client.getObject(r -> r.bucket(bucket).key(entry.audioKey()))) {
+                Files.copy(object, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return Files.size(target) > 0 ? target : null;
+        } catch (Exception e) {
+            LOGGER.warnf(e, "EXPORT: cannot copy %s", entry.audioKey());
+            return null;
+        }
+    }
+
+    private static void addTag(List<String> command, String name, String value) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        command.add("-metadata");
+        command.add(name + "=" + value);
+    }
+
+    private void writeExportStatus(String prefix, String state, String message, Integer progress,
+                                   String archiveKey, int totalTracks) {
+        try {
+            Map<String, Object> status = new LinkedHashMap<>();
+            status.put("state", state);
+            status.put("message", message);
+            status.put("progress", progress);
+            status.put("archiveKey", archiveKey);
+            status.put("totalTracks", totalTracks);
+            status.put("updatedAt", Instant.now().toString());
+            putBytes(prefix + STATUS_FILE, objectMapper.writeValueAsBytes(status), "application/json");
+        } catch (Exception e) {
+            LOGGER.warnf(e, "EXPORT: cannot write status %s", prefix);
+        }
+    }
+
+    private static String audioExtension(String key) {
+        int dot = key.lastIndexOf('.');
+        if (dot < 0 || dot == key.length() - 1) {
+            return "bin";
+        }
+        String extension = key.substring(dot + 1).toLowerCase();
+        if ("wave".equals(extension)) {
+            return "wav";
+        }
+        return extension;
+    }
+
+    private static String sanitizeFileName(String value) {
+        String cleaned = value
+                .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_")
+                .replaceAll("\\s+", " ")
+                .trim()
+                .replaceAll("[. ]+$", "");
+        if (cleaned.isEmpty()) {
+            cleaned = "track";
+        }
+        return cleaned.length() > 120 ? cleaned.substring(0, 120).trim() : cleaned;
+    }
+
+    private static String exportPrefix(String objectId) {
+        return "exports/collection/" + objectId + "/";
+    }
+
+    private static String exportObjectIdOf(String prefix) {
+        // prefix = exports/collection/<id>/
+        String trimmed = prefix.substring(0, prefix.length() - 1);
+        return trimmed.substring(trimmed.lastIndexOf('/') + 1);
     }
 
     // ---------------------------------------------------------------------

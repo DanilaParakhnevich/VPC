@@ -128,8 +128,9 @@ Object keys carry the kind prefix: `video/<movieId>/…` for movies/episodes, `v
 
 Posters and backdrops are regular images: obtain a permanent public URL with
 `POST /api/media/photos/upload-url`, upload to it, and store the returned `publicUrl` in
-`posterUrl` / `backdropUrl`. `POST /api/media/thumbnails?key=…` downscales an uploaded image to a
-640px JPEG (useful for series/season posters). To derive a poster from the movie video itself use
+`posterUrl` / `backdropUrl`. `POST /api/media/images/process?key=…&preset=poster` (600×900) or
+`preset=backdrop` (1600×900) compresses the upload to the displayed size; add
+`deleteSource=true` to drop the original. To derive a poster from the movie video itself use
 `POST /api/video/movies/{id}/poster`.
 
 ```bash

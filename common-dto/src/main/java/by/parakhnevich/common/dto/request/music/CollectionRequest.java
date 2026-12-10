@@ -11,7 +11,7 @@ import java.util.UUID;
  */
 public sealed interface CollectionRequest extends MusicRequest permits
         CollectionRequest.Create, CollectionRequest.GetById, CollectionRequest.GetAll,
-        CollectionRequest.Update, CollectionRequest.Delete {
+        CollectionRequest.Update, CollectionRequest.Delete, CollectionRequest.Export {
 
     @Builder
     @With
@@ -74,6 +74,18 @@ public sealed interface CollectionRequest extends MusicRequest permits
             Long id
     ) implements CollectionRequest {
         public Delete {
+            if (requestId == null) requestId = UUID.randomUUID().toString();
+        }
+    }
+
+    /** Loads the release with its tracks, bands and genres so an archive can be built. */
+    @Builder
+    @With
+    record Export(
+            String requestId,
+            Long id
+    ) implements CollectionRequest {
+        public Export {
             if (requestId == null) requestId = UUID.randomUUID().toString();
         }
     }

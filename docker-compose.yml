@@ -50,6 +50,28 @@ services:
     networks:
       - s3-network
 
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    environment:
+      PUID: ${QBIT_PUID:-1000}
+      PGID: ${QBIT_PGID:-1000}
+      TZ: ${TZ:-Europe/Minsk}
+      WEBUI_PORT: 8080
+      TORRENTING_PORT: ${QBIT_TORRENT_PORT:-6881}
+    volumes:
+      - ./qbittorrent/config:/config
+      - ${DOWNLOADS_PATH:-./downloads}:/downloads
+    ports:
+      # Web UI/API is consumed by gateway over downloads-network; the published
+      # port is only for manual access (SSH tunnel / localhost).
+      - "${QBIT_WEBUI_BIND:-127.0.0.1}:${QBIT_WEBUI_PORT:-8090}:8080"
+      - "${QBIT_TORRENT_PORT:-6881}:6881"
+      - "${QBIT_TORRENT_PORT:-6881}:6881/udp"
+    restart: unless-stopped
+    networks:
+      - downloads-network
+
   gateway-service:
     build:
       context: .
@@ -68,6 +90,10 @@ services:
       SERVER_PORT: ${GATEWAY_PORT:-8080}
       ASR_BASE_URL: http://asr-service:8080
       ASR_MAX_FILE_MB: ${ASR_MAX_FILE_MB:-200}
+      QBITTORRENT_BASE_URL: http://qbittorrent:8080
+      DOWNLOAD_DEFAULT_SAVE_PATH: /downloads
+      DOWNLOAD_SAVE_PATH_ROOT: /downloads
+      DOWNLOAD_MAX_TORRENT_MB: ${DOWNLOAD_MAX_TORRENT_MB:-10}
       JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
     ports:
       - "${GATEWAY_SERVICE_SERVER_PORT:-8080}:8080"
@@ -83,6 +109,7 @@ services:
     networks:
       - broker-network
       - asr-network
+      - downloads-network
 
   users-db:
     image: postgres:16-alpine
@@ -94,7 +121,7 @@ services:
     ports:
       - "${USER_SERVICE_DATABASE_PORT:-5432}:5432"
     volumes:
-      - user_postgres_data:/var/lib/postgresql/data
+      - ${POSTGRES_DATA_PATH:-./postgres-data}/users:/var/lib/postgresql/data
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${USERS_DB_USER:-postgres} -d ${USERS_DB_NAME:-users}" ]
       interval: 10s
@@ -151,7 +178,7 @@ services:
     ports:
       - "${MUSIC_SERVICE_DATABASE_PORT:-5433}:5432"
     volumes:
-      - music_postgres_data:/var/lib/postgresql/data
+      - ${POSTGRES_DATA_PATH:-./postgres-data}/music:/var/lib/postgresql/data
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${MUSIC_DB_USER:-postgres} -d ${MUSIC_DB_NAME:-music}" ]
       interval: 10s
@@ -247,7 +274,7 @@ services:
     ports:
       - "${VIDEO_SERVICE_DATABASE_PORT:-5434}:5432"
     volumes:
-      - video_postgres_data:/var/lib/postgresql/data
+      - ${POSTGRES_DATA_PATH:-./postgres-data}/video:/var/lib/postgresql/data
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${VIDEO_DB_USER:-postgres} -d ${VIDEO_DB_NAME:-video}" ]
       interval: 10s
@@ -303,7 +330,7 @@ services:
     ports:
       - "${PHOTO_SERVICE_DATABASE_PORT:-5435}:5432"
     volumes:
-      - photo_postgres_data:/var/lib/postgresql/data
+      - ${POSTGRES_DATA_PATH:-./postgres-data}/photo:/var/lib/postgresql/data
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${PHOTO_DB_USER:-postgres} -d ${PHOTO_DB_NAME:-photo}" ]
       interval: 10s
@@ -384,10 +411,6 @@ services:
 
 volumes:
   gateway_logs:
-  user_postgres_data:
-  music_postgres_data:
-  video_postgres_data:
-  photo_postgres_data:
   user_logs:
   music_logs:
   media_logs:
@@ -408,4 +431,6 @@ networks:
   photo-network:
     driver: bridge
   asr-network:
+    driver: bridge
+  downloads-network:
     driver: bridge

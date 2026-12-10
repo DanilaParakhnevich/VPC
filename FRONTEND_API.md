@@ -299,6 +299,28 @@ Body:
 
 Поля `COLLECTION`: `id, title, description, imageUrl, collectionType, trackIds, createdAt, updatedAt`.
 
+### Экспорт релиза в ZIP
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/collections/{id}/export` | Запускает фоновую сборку архива, отвечает `202` со статусом |
+| GET | `/api/collections/{id}/export` | Статус сборки; когда `READY` — presigned `archiveUrl` |
+
+`POST` собирает все треки релиза, у которых загружено аудио: каждый файл перемуксовывается без перекодирования (бит-в-бит) с тегами `title`, `artist`, `album`, `album_artist`, `track`, `genre`, `date` и упаковывается в `<название релиза>.zip`. Имя файла внутри — `Группа - Песня.<исходное расширение>` (mp3 остаётся mp3, flac — flac и т.д.). Порядок — по id треков.
+
+Ответ (`POST` и `GET`):
+
+```json
+{
+  "state": "PROCESSING",
+  "archiveUrl": null,
+  "progress": 40,
+  "message": "4 of 10 tracks packed"
+}
+```
+
+`state`: `NONE | PROCESSING | READY | FAILED`. Пока `PROCESSING` — опрашивайте раз в 3–5 с; `progress` — проценты. Когда `READY`, `archiveUrl` — presigned GET-ссылка (живёт ~30 минут, скачивание по прямой ссылке из S3). `FAILED` — текст причины в `message`. Пустой релиз (нет аудио) → `400`. Повторный `POST` пересобирает архив (старые архивы удаляются).
+
 ### 5.5 Tracks — `/api/tracks`
 
 | Метод | Путь | Описание |
@@ -522,6 +544,7 @@ await fetch(res.subtitlesUploadUrl, {
 - `audioKey` обязателен; `subtitleKey` можно не передавать или поставить `null` — трек будет без субтитров (прежние субтитры удаляются из S3).
 - `duration` можно **не передавать**: после загрузки audioKey сервер сам определит длительность (media-service читает файл из S3 через ffprobe) и обновит `duration` у трека. Если передать — сохранится присланное значение (полезно, если хотите переопределить).
 - `duration` в ответе трека появляется сразу после этого вызова; до него (у черновика) — `0`.
+- **Сжатие без потерь**: если прикреплён несжатый `audio/wav` или `audio/aiff`, media-service в фоне перекодирует его в FLAC (PCM сохраняется бит-в-бит) и сам подменит ключ трека — обычно за несколько секунд. `PUT /media` сразу возвращает исходный ключ; после обработки `trackPathId` (в `GET /api/tracks/{id}` и `stream-url`) станет `music/<id>/<uuid>.flac`, исходный `.wav` удаляется из S3. Уже сжатые форматы (`mp3`, `m4a`, `ogg`, `flac`) не трогаются: пережать их «без потерь» нельзя.
 - Этот же эндпоинт — способ **заменить аудио/видеофайл**: запросите новые ссылки, загрузите файл, вызовите `PUT /{id}/media` ещё раз. Ключи, которые изменились, автоматически удаляются из S3 (старый аудиофайл и/или старые субтитры).
 - Прикрепить ключи можно и через `PUT /api/tracks/{id}` (`trackPathId`/`subtitlePathId`), но тогда старые объекты останутся в бакете.
 
@@ -578,7 +601,22 @@ await fetch(res.subtitlesUploadUrl, {
 - `publicUrl` постоянный (не истекает) и читается анонимно — его можно сразу ставить в `<img src>`; CORS на S3 включён.
 - Это единственное исключение из правила «не собирайте URL вручную»: для картинок берите готовый `publicUrl` из ответа, а не обрезайте query у `uploadUrl`.
 - Замена фото: загрузите новую картинку и перезапишите поле. Старый объект остаётся в бакете — очистки нет (не грузите лишние варианты «на всякий случай»).
-- Рекомендуйте на фронте ограничить размер и сжать картинку перед загрузкой (например, до 1024–2048 px по длинной стороне): серверного лимита размера нет.
+
+**Сжатие под размер отображения.** Сразу после `PUT` попросите сервер перекодировать картинку:
+
+`POST /api/media/images/process?key=<imageKey>&preset=cover&deleteSource=true`
+
+| `preset` | Размер | Для чего |
+|----------|--------|----------|
+| `avatar` | 512×512, центр-кроп | аватары пользователей, групп и музыкантов (круглые) |
+| `cover` | 1024×1024, центр-кроп | обложки релизов, плейлистов, фотоальбомов |
+| `poster` | 600×900, центр-кроп | постеры фильмов, сериалов и сезонов (2:3) |
+| `backdrop` | 1600×900, центр-кроп | фоны страниц фильма/сериала (16:9) |
+| `thumb` | 640×640, центр-кроп | квадратные превью фотогалереи |
+| `photo` | max 2048 px, без кропа | полноэкранный просмотр фото |
+
+Ответ: `{ "key", "url", "publicUrl", "expiresIn", "width", "height" }`. Сохраняйте `publicUrl`, а не исходный. `deleteSource=true` удаляет загруженный оригинал (вызывайте только после успешного ответа). JPEG-качество — `media.image.jpeg-quality` (по умолчанию 0.85). ImageIO + WebP-кодек понимают JPEG/PNG/WebP/GIF/BMP; при ошибке декодирования фронт может остаться на исходном `publicUrl`.
+- Старое имя эндпоинта `POST /api/media/thumbnails?key=...` работает как `preset=thumb` (без удаления оригинала).
 
 ---
 
@@ -802,8 +840,8 @@ Create body (`seasonId`, `number`, `title` обязательны):
 
 ### 9.7 Постеры и изображения
 
-- Постер/фон — обычная картинка: `POST /api/media/photos/upload-url?contentType=image/jpeg` → `PUT` в S3 → сохранить `publicUrl` в `posterUrl`/`backdropUrl` при создании/обновлении.
-- Уменьшить картинку до JPEG 640px: `POST /api/media/thumbnails?key=<imageKey>` → `{ key, url, publicUrl, expiresIn }`.
+- Постер/фон — обычная картинка: `POST /api/media/photos/upload-url?contentType=image/jpeg` → `PUT` в S3 → `POST /api/media/images/process?key=<imageKey>&preset=poster|backdrop&deleteSource=true` → сохранить полученный `publicUrl` в `posterUrl`/`backdropUrl` при создании/обновлении.
+- Пресеты и размеры — в разделе «Изображения» выше; `POST /api/media/thumbnails?key=<imageKey>` остался как `preset=thumb`.
 - Сделать постер из самого фильма: `POST /api/video/movies/{id}/poster` — вызов синхронный, может занять до ~45 с; ответ — обновлённый `MOVIE` с заполненным `posterUrl`.
 
 ### 9.8 Рейтинги фильмов и эпизодов
@@ -896,6 +934,69 @@ stream.subtitles.forEach((t, i) => {
 
 **Субтитры отдельно.** Переводы больше не обязаны быть привязаны к озвучке: создайте запись через `POST /api/video/subtitles` (раздел 9.5.1), загрузите `.vtt` и привяжите — перевод появится в `subtitles[]` и будет доступен с любой аудио-дорожкой. Старый способ (`subtitleKey` у озвучки) продолжает работать, но для UI управления переводами используйте `/api/video/subtitles`: список, добавление и удаление переводов не трогают озвучки.
 
+### 9.11 Скачивание торрентов — `/api/downloads`
+
+Шлюз проксирует qBittorrent Web API. Поиск раздач по названию сервер **не** делает: клиент присылает готовую magnet-ссылку или `.torrent`. Файлы качаются в `/downloads` внутри контейнера (`DOWNLOADS_PATH` на хосте, по умолчанию `/mnt/data/downloads`).
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| POST | `/api/downloads` (multipart) | `file` (`.torrent`) и/или `magnet`, опционально `savePath`, `paused`, `category` |
+| POST | `/api/downloads` (JSON) | `{ magnet, savePath?, paused?, category? }` — только magnet |
+| GET | `/api/downloads?filter=all` | Список торрентов с прогрессом |
+| GET | `/api/downloads/{hash}` | Один торрент по info-hash |
+| POST | `/api/downloads/{hash}/pause` | Пауза |
+| POST | `/api/downloads/{hash}/resume` | Продолжить |
+| DELETE | `/api/downloads/{hash}?deleteFiles=false` | Удалить из клиента; `deleteFiles=true` — вместе с файлами |
+
+Добавление magnet:
+
+```bash
+curl -X POST http://localhost:8080/api/downloads \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"magnet":"magnet:?xt=urn:btih:..."}'
+# 202 { "status": "ADDED", "savePath": "/downloads" }
+```
+
+Добавление `.torrent`:
+
+```bash
+curl -X POST http://localhost:8080/api/downloads \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@Movie.torrent" -F "category=movies"
+```
+
+`GET /api/downloads` — массив:
+
+```json
+[
+  {
+    "hash": "8c2f...",
+    "name": "Movie.2014.1080p.BluRay.x264-GRP",
+    "size": 23622320128,
+    "totalSize": 23622320128,
+    "progress": 0.42,
+    "downloadSpeed": 5242880,
+    "uploadSpeed": 102400,
+    "eta": 3600,
+    "state": "downloading",
+    "category": "movies",
+    "savePath": "/downloads/",
+    "contentPath": "/downloads/Movie.2014.1080p.BluRay.x264-GRP",
+    "seeds": 12,
+    "leechers": 3,
+    "ratio": 0.1,
+    "downloaded": 9921371828,
+    "amountLeft": 13700948299
+  }
+]
+```
+
+- `progress` — доля 0..1; `eta` — секунды, `8640000` означает «бесконечно»; `state` — состояние qBittorrent (`downloading`, `stalledDL`, `pausedDL`/`stoppedDL`, `uploading`, `queuedDL`, ...).
+- `GET /api/downloads?filter=` принимает `all | downloading | completed | paused | active | inactive | stalled | errored`.
+- 503 — qBittorrent недоступен; 502 — клиент отклонил торрент или ответил ошибкой.
+- Web UI qBittorrent: `http://127.0.0.1:8090` на сервере (наружу не публикуется; при необходимости — SSH-туннель).
+- Скачанный файл сам в библиотеку **не** попадает: дальше — обычный путь `upload-url → PUT в S3 → PUT /api/video/.../media` (раздел 9.6). Автоимпорт можно добавить отдельно.
+
 ---
 
 ## 10. Фото: альбомы и фотографии — `/api/photo/*`
@@ -947,7 +1048,7 @@ Create body:
 | Метод | Путь | Описание |
 |-------|------|----------|
 | POST | `/api/photo/photos/upload-url?contentType=image/jpeg` | Presigned URL + постоянный `publicUrl` |
-| POST | `/api/photo/photos` | Создать фото текущего пользователя (+ авто-превью) |
+| POST | `/api/photo/photos` | Создать фото текущего пользователя (+ сжатие до 2048 px и авто-превью) |
 | GET | `/api/photo/photos/{id}` | По id |
 | GET | `/api/photo/photos?ownerId&albumId&page&size&titleLike` | Страница; без `ownerId` — фото текущего пользователя |
 | PUT | `/api/photo/photos/{id}` | Partial update (только владелец) |
@@ -981,7 +1082,8 @@ Create body (`imageUrl` обязателен):
 }
 ```
 
-- Если передан `imageKey`, а `thumbnailUrl` пустой, gateway сам вызовет обработку (JPEG до 640px) и сохранит `thumbnailUrl`. Вызов синхронный — до ~45 с на большую картинку.
+- Если передан `imageKey`, gateway сам перекодирует оригинал: `imageUrl`/`imageKey` заменяются на сжатый JPEG (max 2048 px по длинной стороне), исходный загруженный объект удаляется, а при пустом `thumbnailUrl` генерируется квадратное превью 640×640. `width`/`height` в ответе — фактический размер сжатой картинки. Вызов синхронный — до ~45 с на большую картинку.
+- Если обработка невозможна (экзотический формат), фото сохраняется с исходными `imageKey`/`imageUrl`, а `thumbnailUrl` может остаться пустым.
 - `PUT` принимает те же поля; `albumId: null` отвязывает фото от альбома; `takenAt` — ISO-8601 без зоны. При смене `imageKey` старый файл удаляется из S3.
 - Сортировка списка: по `takenAt` (если есть), иначе по `createdAt`, по убыванию.
 - `PHOTO`:
@@ -1005,10 +1107,10 @@ Create body (`imageUrl` обязателен):
 
 1. `POST /api/photo/photos/upload-url?contentType=image/jpeg` (с JWT) → `key`, `uploadUrl`, `publicUrl`.
 2. `PUT uploadUrl` с `Content-Type` **ровно** из ответа, без `Authorization`.
-3. `POST /api/photo/photos` с `imageKey` и `imageUrl = publicUrl`; превью сгенерируется автоматически.
+3. `POST /api/photo/photos` с `imageKey` и `imageUrl = publicUrl`; сервер сожмёт картинку до 2048 px, заменит `imageKey`/`imageUrl` на сжатый объект, удалит оригинал и сгенерирует превью 640×640.
 4. В UI можно сразу использовать `thumbnailUrl` (или `imageUrl`) в `<img src>` — ссылки постоянные и анонимные.
 
-Ограничения: ImageIO понимает JPEG/PNG/GIF/BMP (WebP нужен отдельный кодек); прозрачность PNG заливается белым; серверного лимита размера нет — сжимайте на клиенте.
+Ограничения: ImageIO + WebP-кодек понимают JPEG/PNG/WebP/GIF/BMP; прозрачность PNG/WebP заливается белым (JPEG без альфы). Превью 640×640 — центр-кроп. Повторно пересобрать превью: `POST /api/photo/photos/{id}/thumbnail`.
 
 ---
 

@@ -53,9 +53,10 @@ public sealed interface MusicResponse permits
             @JsonSubTypes.Type(value = MusicResponse.MusicianSingle.class, name = "MUSICIAN"),
             @JsonSubTypes.Type(value = MusicResponse.CollectionSingle.class, name = "COLLECTION"),
             @JsonSubTypes.Type(value = MusicResponse.PlaylistSingle.class, name = "PLAYLIST"),
+            @JsonSubTypes.Type(value = MusicResponse.CollectionExport.class, name = "COLLECTION_EXPORT"),
             @JsonSubTypes.Type(value = MusicResponse.Deleted.class, name = "DELETED"),
     })
-    sealed interface Single extends MusicResponse permits BandSingle, CollectionSingle, PlaylistSingle, Deleted, GenreSingle, MusicianSingle, TrackSingle {
+    sealed interface Single extends MusicResponse permits BandSingle, CollectionSingle, PlaylistSingle, Deleted, GenreSingle, MusicianSingle, TrackSingle, CollectionExport {
 
         @JsonIgnore
         String entity();
@@ -235,6 +236,47 @@ public sealed interface MusicResponse permits
         @Override
         public String entity() {
             return "PLAYLIST";
+        }
+    }
+
+    @Builder
+    @With
+    record CollectionExport(
+            String requestId,
+            Long id,
+            String title,
+            String description,
+            String collectionType,
+            LocalDateTime createdAt,
+            List<ExportTrack> tracks,
+            ResponseCode responseCode,
+            LocalDateTime dateTime,
+            String responseType
+    ) implements Single {
+        public CollectionExport {
+            if (tracks == null) tracks = List.of();
+            if (responseCode == null) responseCode = ResponseCode.OK;
+            if (dateTime == null) dateTime = LocalDateTime.now();
+            if (responseType == null) responseType = "EXPORT";
+        }
+
+        @Override
+        public String entity() {
+            return "COLLECTION_EXPORT";
+        }
+    }
+
+    /** One track of a release archive; bands and genres are already resolved to names. */
+    record ExportTrack(
+            String title,
+            String trackPathId,
+            Integer duration,
+            List<String> artists,
+            List<String> genres
+    ) {
+        public ExportTrack {
+            if (artists == null) artists = List.of();
+            if (genres == null) genres = List.of();
         }
     }
 

@@ -63,7 +63,9 @@ public sealed interface TrackRequest extends MusicRequest permits
     record Update(
             String requestId,
             Long id,
-            java.util.Map<String, Object> updates
+            java.util.Map<String, Object> updates,
+            /** When set, the update is applied only if the stored track still has this media key. */
+            String expectedTrackPathId
     ) implements TrackRequest {
         public Update {
             if (requestId == null) requestId = UUID.randomUUID().toString();

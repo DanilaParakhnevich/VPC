@@ -62,11 +62,15 @@ public class MediaRequestConsumer {
                 yield base().build();
             }
             case PROBE -> base().durationSeconds(storageService.probeDuration(request.audioKey())).build();
-            case PROCESS_IMAGE -> base().urls(storageService.processImage(request.audioKey())).build();
+            case PROCESS_IMAGE -> base()
+                    .urls(storageService.processImage(request.audioKey(), request.preset())).build();
             case PROCESS_VIDEO -> base().urls(storageService.processVideo(request.audioKey())).build();
+            case COMPRESS_AUDIO -> storageService.compressAudio(request);
             case PACKAGE_VIDEO -> storageService.packageVideo(request);
             case PACKAGE_AUDIO -> storageService.packageAudio(request);
             case HLS_STATUS -> storageService.hlsStatus(request);
+            case EXPORT_COLLECTION -> storageService.exportCollection(request);
+            case EXPORT_STATUS -> storageService.exportStatus(request);
             case DELETE_HLS -> {
                 storageService.deleteHls(request.objectId());
                 yield base().build();

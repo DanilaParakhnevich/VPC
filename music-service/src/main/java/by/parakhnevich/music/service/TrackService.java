@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Created by agallochum on 2026-09-24
@@ -92,6 +93,12 @@ public class TrackService {
     public MusicResponse.TrackSingle update(TrackRequest.Update req) {
         var track = trackRepository.findByIdOptional(req.id())
                 .orElseThrow(() -> new NotFoundException("Track " + req.id() + " not found"));
+
+        // async media swaps (FLAC conversion) must never overwrite a key the user replaced meanwhile
+        if (req.expectedTrackPathId() != null
+                && !Objects.equals(track.getTrackPathId(), req.expectedTrackPathId())) {
+            return trackMapper.toSingle(req.requestId(), track);
+        }
 
         var u = req.updates();
         if (u.get("title") instanceof String title) track.setTitle(title);

@@ -8,7 +8,7 @@ Backend for a music, video and photo platform: users with JWT auth, a music cata
 - **Files never flow through services.** The browser uploads and reads audio directly from S3 (SeaweedFS) via presigned URLs — the gateway only signs links, it never proxies megabytes.
 - **Services are decoupled.** The gateway talks to them over Kafka (request/reply); services know nothing about each other and scale independently.
 - **Streaming with seek.** Presigned GET + native HTTP Range support in S3: seeking works without any proxying.
-- **Shared media layer.** The media service is typed by kind (`MUSIC` / `VIDEO` / `PHOTO`); audio and video uploads can carry WebVTT subtitles. It also runs the processing jobs: JPEG thumbnails from images (`PROCESS_IMAGE`) and poster frames from video via ffmpeg (`PROCESS_VIDEO`). Replacing track/video/photo media cleans up the old S3 objects.
+- **Shared media layer.** The media service is typed by kind (`MUSIC` / `VIDEO` / `PHOTO`); audio and video uploads can carry WebVTT subtitles. It also runs the processing jobs: preset-based JPEG resizing/compression of images (`PROCESS_IMAGE`: avatar 512², cover 1024², poster 600×900, backdrop 1600×900, thumb 640², photo ≤2048) and poster frames from video via ffmpeg (`PROCESS_VIDEO`). Replacing track/video/photo media cleans up the old S3 objects.
 - **Ratings stay cheap.** Movies and episodes keep a denormalized `averageRating` / `ratingCount`; one partial unique index per user and target makes re-rating an upsert.
 - **ASR is separate and optional.** Speech-to-text (faster-whisper on CPU) runs as its own service behind async job endpoints, so a slow transcription never holds a gateway thread; the bulk uploader uses it only for tracks without lyrics found in sidecar files, tags or LRCLIB.
 
@@ -41,7 +41,7 @@ gateway-service ──HTTP (multipart)──▶ asr-service (FastAPI, faster-whi
 
 | Module | Port | Responsibility |
 |--------|------|----------------|
-| `gateway-service` | 8080 | The only public API: auth, users, music, video, photo, S3 link issuance, ASR proxy |
+| `gateway-service` | 8080 | The only public API: auth, users, music, video, photo, S3 link issuance, ASR proxy, torrent downloads |
 | `user-service` | 8082 | Registration, login, profiles, JWT, cross-device playback state |
 | `music-service` | 8083 | Catalog: bands, musicians, genres, collections, tracks, playlists |
 | `media-service` | 8084 | S3 presigned upload/download, probing, image/video processing; no database of its own |
@@ -81,6 +81,7 @@ docker compose up --build
 - S3 (SeaweedFS): `http://localhost:8333`, Filer UI — `http://localhost:8888`
 - Every port, password and S3 credential lives in `.env`
 - SeaweedFS data lives in the host directory from `SEAWEEDFS_DATA_PATH` (on the server `.env` sets `/mnt/data`, the 1 TB disk; the default is `./seaweedfs-data` for local runs)
+- PostgreSQL data lives in per-database subdirectories of `POSTGRES_DATA_PATH` (`users/`, `music/`, `video/`, `photo/`; on the server `.env` sets `/mnt/data/db`, the default is `./postgres-data`)
 - The ASR Whisper model is baked into `asr-service` at build time (`ASR_MODEL`, `small` ≈ 0.5 GB by default); the first build takes a while and changing the model requires a rebuild
 - ASR runs on music with `ASR_BEAM_SIZE=5`, `ASR_VAD_FILTER=false` and a "song lyrics" prompt (`ASR_INITIAL_PROMPT`) — the default VAD treats singing over music as non-speech and collapses a whole track into one bogus line
 
@@ -101,6 +102,10 @@ A downloaded movie is often a 20 GB remux, so `PUT /api/video/movies|episodes/{i
 
 Subtitles stay per-voiceover `.vtt` files (not segmented): `GET .../stream-url` returns `subtitles[]` for every translation. HLS lives under `video/{movie|episode}-{id}/hls/`; `GET .../hls-status` reports `NONE / PROCESSING / READY / FAILED`. Knobs live under `media.hls.*` (`MEDIA_HLS_*` env), see `media-service/src/main/resources/application.properties`. The biggest saving is upstream: download 1080p encodes (5–10 GB) instead of remuxes (20+ GB), and only drop the resolution (`MEDIA_HLS_HEIGHT=720`) if the server disk gets tight.
 
+## Torrent downloads
+
+`qbittorrent` runs as a sidecar and the gateway exposes it at `/api/downloads` (add by magnet or `.torrent`, list with progress, pause/resume/delete). The server does **not** search trackers — the client supplies the link/file. Downloads land in `DOWNLOADS_PATH` (`/mnt/data/downloads` on the server) and are **not** imported into the library automatically: upload them through the normal `upload-url → PUT → PUT .../media` flow afterwards. The qBittorrent Web UI is published on `127.0.0.1:${QBIT_WEBUI_PORT}` only (SSH tunnel if needed); the gateway reaches it over the `downloads-network` without auth via the subnet whitelist in `qbittorrent/config/qBittorrent/qBittorrent.conf`.
+
 There are no seeded users — create the first account via `POST /api/auth/register`.
 
 ## What works today
@@ -119,8 +124,9 @@ There are no seeded users — create the first account via `POST /api/auth/regis
 - Series → seasons → episodes tree; deleting a series or season cascades to its episodes
 - Voiceovers: per-movie or per-episode dub variants; each dub is stored as an audio-only HLS rendition (~100 MB) and switched in the player
 - Subtitles: independent WebVTT translations per movie/episode (`/api/video/subtitles`), selectable with any dub; legacy per-voiceover subtitles are still served in the same `subtitles[]` list
-- Automatic processing: movie poster frames from the uploaded video, photo thumbnails on create (and on demand)
+- Automatic processing: movie poster frames from the uploaded video; gallery photos are recompressed to ≤2048 px and get a square 640 px preview on create (preview can be rebuilt on demand)
 - User-owned photo albums and photos with pagination, album filters and cover images
+- Torrent downloads via qBittorrent: `/api/downloads` accepts a magnet or `.torrent`, reports progress, pause/resume/delete
 - Health checks on every service, OpenAPI on the gateway
 
 ## Not there yet

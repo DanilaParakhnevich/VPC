@@ -67,9 +67,10 @@ Create body:
 }
 ```
 
-`imageUrl` is required. If `imageKey` is set and `thumbnailUrl` is empty, the gateway calls
-`PROCESS_IMAGE` in `media-service`, which scales the image to at most 640px wide and stores a JPEG
-under `photo/thumbnails/`. The resulting permanent `publicUrl` is saved as `thumbnailUrl`.
+`imageUrl` is required. When `imageKey` is set, the gateway runs two `PROCESS_IMAGE` calls in
+`media-service`: the original is recompressed to a max edge of 2048px (`imageUrl`/`imageKey` are
+replaced with that copy and the upload is deleted), and unless `thumbnailUrl` is supplied, a square
+640×640 preview is stored under `photo/thumbnails/` and saved as `thumbnailUrl`.
 
 ## Thumbnail pipeline
 

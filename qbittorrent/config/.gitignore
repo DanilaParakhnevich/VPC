@@ -1,0 +1,6 @@
+# qBittorrent runtime state; only the seed config is tracked.
+*
+!.gitignore
+!qBittorrent/
+qBittorrent/*
+!qBittorrent/qBittorrent.conf

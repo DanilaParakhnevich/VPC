@@ -97,10 +97,12 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .build());
     }
 
-    public CompletableFuture<MediaResponse> processImage(String key) throws JsonProcessingException {
+    public CompletableFuture<MediaResponse> processImage(String key, String preset)
+            throws JsonProcessingException {
         return send(MediaRequest.builder()
                 .operation(MediaRequest.Operation.PROCESS_IMAGE)
                 .audioKey(key)
+                .preset(preset)
                 .build());
     }
 
@@ -128,6 +130,16 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .build());
     }
 
+    /** Asks media-service to convert the attached WAV/AIFF to FLAC and swap the track's key. */
+    public CompletableFuture<MediaResponse> compressAudio(Long trackId, String audioKey)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.COMPRESS_AUDIO)
+                .objectId(String.valueOf(trackId))
+                .audioKey(audioKey)
+                .build());
+    }
+
     public CompletableFuture<MediaResponse> delete(String audioKey, String subtitleKey)
             throws JsonProcessingException {
         return send(MediaRequest.builder()
@@ -144,6 +156,25 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .operation(MediaRequest.Operation.PACKAGE_VIDEO)
                 .objectId(objectId)
                 .audioKey(sourceKey)
+                .build());
+    }
+
+    /** Starts background ZIP packaging of a release with tagged audio files. */
+    public CompletableFuture<MediaResponse> exportCollection(Long collectionId, String archiveName,
+                                                             List<MediaRequest.ExportEntry> entries)
+            throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.EXPORT_COLLECTION)
+                .objectId(String.valueOf(collectionId))
+                .archiveName(archiveName)
+                .exportEntries(entries)
+                .build());
+    }
+
+    public CompletableFuture<MediaResponse> exportStatus(Long collectionId) throws JsonProcessingException {
+        return send(MediaRequest.builder()
+                .operation(MediaRequest.Operation.EXPORT_STATUS)
+                .objectId(String.valueOf(collectionId))
                 .build());
     }
 

@@ -20,7 +20,11 @@ public record MediaResponse(
         String message,
         /** HLS packaging state: NONE, PROCESSING, READY or FAILED. */
         String hlsState,
-        Integer hlsProgress
+        Integer hlsProgress,
+        /** Release archive state: NONE, PROCESSING, READY or FAILED. */
+        String exportState,
+        /** Release archive progress in percent (0-100). */
+        Integer exportProgress
 ) {
     public MediaResponse {
         if (responseCode == null) responseCode = ResponseCode.OK;
@@ -33,12 +37,16 @@ public record MediaResponse(
     }
 
     @Builder
+    @With
     public record MediaUrl(
             String key,
             String url,
             String publicUrl,
             MediaUrlType type,
-            long expiresIn
+            long expiresIn,
+            /** Pixel size of a processed image; null for other media. */
+            Integer width,
+            Integer height
     ) {
     }
 
@@ -48,7 +56,9 @@ public record MediaResponse(
         VIDEO,
         PHOTO,
         /** HLS master playlist (public URL, no signature needed). */
-        HLS
+        HLS,
+        /** Release archive ZIP (presigned URL). */
+        ARCHIVE
     }
 
     @Getter

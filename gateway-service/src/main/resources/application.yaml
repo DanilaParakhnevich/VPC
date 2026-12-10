@@ -57,3 +57,11 @@ asr:
   connect-timeout-seconds: 5
   read-timeout-seconds: 120
   max-file-mb: ${ASR_MAX_FILE_MB:200}
+
+downloads:
+  qbittorrent-base-url: ${QBITTORRENT_BASE_URL:http://qbittorrent:8080}
+  default-save-path: ${DOWNLOAD_DEFAULT_SAVE_PATH:/downloads}
+  save-path-root: ${DOWNLOAD_SAVE_PATH_ROOT:/downloads}
+  max-torrent-mb: ${DOWNLOAD_MAX_TORRENT_MB:10}
+  connect-timeout-seconds: 5
+  read-timeout-seconds: 60

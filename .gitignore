@@ -47,3 +47,6 @@ __pycache__/
 
 ### Local SeaweedFS bind mount ###
 seaweedfs-data/
+
+### Local torrent downloads (DOWNLOADS_PATH fallback) ###
+downloads/

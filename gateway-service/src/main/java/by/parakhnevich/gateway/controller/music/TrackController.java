@@ -247,6 +247,7 @@ public class TrackController extends BaseMusicController {
                 deleteMedia(
                         Objects.equals(track.trackPathId(), dto.getAudioKey()) ? null : track.trackPathId(),
                         Objects.equals(track.subtitlePathId(), dto.getSubtitleKey()) ? null : track.subtitlePathId());
+                triggerFlacCompression(id, dto.getAudioKey());
             }
             return toResponse(updated);
         } catch (TimeoutException e) {
@@ -293,6 +294,21 @@ public class TrackController extends BaseMusicController {
         } catch (Exception e) {
             LOGGER.warn("Cannot detect duration for " + audioKey, e);
             return null;
+        }
+    }
+
+    /**
+     * Fire-and-forget: media-service converts WAV/AIFF attachments to FLAC in the background
+     * and swaps the stored key itself (other formats are skipped there).
+     */
+    private void triggerFlacCompression(Long trackId, String audioKey) {
+        if (audioKey == null || audioKey.isBlank()) {
+            return;
+        }
+        try {
+            mediaProducer.compressAudio(trackId, audioKey);
+        } catch (Exception e) {
+            LOGGER.warn("Cannot trigger FLAC compression for " + audioKey, e);
         }
     }
 
