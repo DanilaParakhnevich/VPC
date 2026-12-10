@@ -34,7 +34,7 @@ services:
       - "${SEAWEEDFS_MANAGEMENT_PORT:-9333}:9333" # Master
       - "${SEAWEEDFS_FILER_PORT:-8888}:8888" # Filer UI/API
     volumes:
-      - data:/data
+      - ${SEAWEEDFS_DATA_PATH:-./seaweedfs-data}:/data
       - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
     healthcheck:
       test:
@@ -382,9 +382,6 @@ services:
       - asr-network
 
 volumes:
-  data:
-    # Reserved volume on the remote host; created under this exact name if missing.
-    name: ${SEAWEEDFS_DATA_VOLUME:-data}
   gateway_logs:
   user_postgres_data:
   music_postgres_data:

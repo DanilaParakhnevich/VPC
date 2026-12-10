@@ -50,6 +50,25 @@ gateway-service ──HTTP (multipart)──▶ asr-service (FastAPI, faster-whi
 | `asr-service` | 8087 | Speech-to-text: audio → timed WebVTT/LRC, async job queue (optional) |
 | `common-dto` | — | Shared request/response DTOs for Kafka and REST |
 
+## Build and rebuild
+
+`scripts/vpc.sh` wraps docker compose so day-to-day work is one short command (a `Makefile` mirrors the same targets):
+
+```bash
+./scripts/vpc.sh rebuild gateway-service   # build + recreate one service
+./scripts/vpc.sh build                     # build all images (cached)
+./scripts/vpc.sh build --no-cache asr-service
+./scripts/vpc.sh up                        # start everything in the background
+./scripts/vpc.sh check                     # containers + gateway/ASR health + data disk
+./scripts/vpc.sh logs gateway-service      # follow logs
+./scripts/vpc.sh deploy gateway-service    # git pull --ff-only + rebuild + up
+./scripts/vpc.sh front build               # typecheck + build ../VPC-front
+```
+
+The script auto-detects whether plain `docker` works or needs `sudo -S`, validates service names, and never touches data: `down` keeps Postgres volumes and the SeaweedFS bind mount. Images that are built locally: `gateway-service`, `user-service`, `music-service`, `media-service`, `video-service`, `photo-service`, `asr-service`; `broker`, `*-db` and `seaweedfs` use pulled images.
+
+**Frontend on the server:** nginx (`/etc/nginx/sites-available/vpc`) listens on `5173` and proxies `/api/` to `gateway-service` and everything else to the Vite dev server on `127.0.0.1:5174` (HMR websocket included), so the browser talks to a single origin and no CORS is needed. `VPC-front/.env` sets `VITE_API_URL=` (empty → relative `/api`). Start Vite with `./scripts/vpc.sh front dev` and open `http://agallochum0:5173` (Tailscale MagicDNS) — or add `100.99.140.75 vpc` to the hosts file to use `http://vpc:5173`.
+
 ## Running
 
 ```bash
@@ -59,7 +78,7 @@ docker compose up --build
 - API: `http://localhost:8080` (Swagger — `http://localhost:8080/swagger-ui/index.html`)
 - S3 (SeaweedFS): `http://localhost:8333`, Filer UI — `http://localhost:8888`
 - Every port, password and S3 credential lives in `.env`
-- SeaweedFS data is stored in the Docker volume `data` (override with `SEAWEEDFS_DATA_VOLUME`); check it with `docker volume inspect data`
+- SeaweedFS data lives in the host directory from `SEAWEEDFS_DATA_PATH` (on the server `.env` sets `/mnt/data`, the 1 TB disk; the default is `./seaweedfs-data` for local runs)
 - The ASR Whisper model is baked into `asr-service` at build time (`ASR_MODEL`, `small` ≈ 0.5 GB by default); the first build takes a while and changing the model requires a rebuild
 
 **Remote deployment:** presigned URLs are signed against `S3_PUBLIC_ENDPOINT` from `.env` and opened by the user's browser, so on a server it must be the server's public address (e.g. `http://100.99.140.75:8333`), not `localhost` — otherwise the browser gets `CORS request did not succeed` with status `(null)`. After changing it, recreate `media-service`; SeaweedFS needs `-s3.allowedOrigins=*` (already in `docker-compose.yml`) and a recent image for CORS.

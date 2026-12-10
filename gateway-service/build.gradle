@@ -28,6 +28,8 @@ repositories {
 dependencies {
     // WEB
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    // RestClient needs the reactive-streams contract for response handling
+    implementation 'org.reactivestreams:reactive-streams'
 
     // KAFKA
     implementation 'org.springframework.boot:spring-boot-starter-kafka'

@@ -44,3 +44,6 @@ bin/
 __pycache__/
 *.pyc
 .venv/
+
+### Local SeaweedFS bind mount ###
+seaweedfs-data/
