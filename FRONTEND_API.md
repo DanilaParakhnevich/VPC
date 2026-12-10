@@ -946,6 +946,7 @@ stream.subtitles.forEach((t, i) => {
 | GET | `/api/downloads/{hash}` | Один торрент по info-hash |
 | POST | `/api/downloads/{hash}/pause` | Пауза |
 | POST | `/api/downloads/{hash}/resume` | Продолжить |
+| POST | `/api/downloads/{hash}/import` | Скопировать завершённое видео в S3 и получить `videoKey` |
 | DELETE | `/api/downloads/{hash}?deleteFiles=false` | Удалить из клиента; `deleteFiles=true` — вместе с файлами |
 
 Добавление magnet:
@@ -995,7 +996,21 @@ curl -X POST http://localhost:8080/api/downloads \
 - `GET /api/downloads?filter=` принимает `all | downloading | completed | paused | active | inactive | stalled | errored`.
 - 503 — qBittorrent недоступен; 502 — клиент отклонил торрент или ответил ошибкой.
 - Web UI qBittorrent: `http://127.0.0.1:8090` на сервере (наружу не публикуется; при необходимости — SSH-туннель).
-- Скачанный файл сам в библиотеку **не** попадает: дальше — обычный путь `upload-url → PUT в S3 → PUT /api/video/.../media` (раздел 9.6). Автоимпорт можно добавить отдельно.
+
+**Импорт в библиотеку.** После завершения раздачи её можно превратить в обычную загрузку:
+
+```bash
+curl -X POST http://localhost:8080/api/downloads/<hash>/import \
+  -H "Authorization: Bearer $TOKEN"
+# 200 { "videoKey": "video/imported/<uuid>.mkv", "durationSeconds": 7120,
+#       "contentPath": "/downloads/Movie.2014.1080p.BluRay.x264-GRP", "name": "Movie.2014..." }
+```
+
+- Сервер копирует файл из `/downloads` в S3 (`video/imported/`); если `contentPath` — папка, берётся самый большой видеофайл внутри.
+- Дальше — обычный путь: `PUT /api/video/movies/{id}/media` или `PUT /api/video/episodes/{id}/media` с `{ videoKey }`. Gateway сам определит длительность, а media-service сделает постер и HLS-упаковку, как при обычной выгрузке.
+- 409 — торрент ещё не скачан; 400 — файл вне `/downloads`; 502 — media-service не смог скопировать файл.
+- Локальная копия в `/downloads` не удаляется: она уйдёт вместе с торрентом при `DELETE ...?deleteFiles=true`.
+- Автоматического импорта по завершении нет: импорт запускает клиент.
 
 ---
 

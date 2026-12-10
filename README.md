@@ -104,7 +104,7 @@ Subtitles stay per-voiceover `.vtt` files (not segmented): `GET .../stream-url` 
 
 ## Torrent downloads
 
-`qbittorrent` runs as a sidecar and the gateway exposes it at `/api/downloads` (add by magnet or `.torrent`, list with progress, pause/resume/delete). The server does **not** search trackers — the client supplies the link/file. Downloads land in `DOWNLOADS_PATH` (`/mnt/data/downloads` on the server) and are **not** imported into the library automatically: upload them through the normal `upload-url → PUT → PUT .../media` flow afterwards. The qBittorrent Web UI is published on `127.0.0.1:${QBIT_WEBUI_PORT}` only (SSH tunnel if needed); the gateway reaches it over the `downloads-network` without auth via the subnet whitelist in `qbittorrent/config/qBittorrent/qBittorrent.conf`.
+`qbittorrent` runs as a sidecar and the gateway exposes it at `/api/downloads` (add by magnet or `.torrent`, list with progress, pause/resume/delete). The server does **not** search trackers — the client supplies the link/file. Downloads land in `DOWNLOADS_PATH` (`/mnt/data/downloads` on the server). Once a torrent finishes, `POST /api/downloads/{hash}/import` copies the video into S3 and returns a `videoKey`; attach it with the usual `PUT /api/video/{movies|episodes}/{id}/media`, and probing, poster extraction and HLS packaging run exactly as for a normal upload. The qBittorrent Web UI is published on `127.0.0.1:${QBIT_WEBUI_PORT}` only (SSH tunnel if needed); the gateway reaches it over the `downloads-network` without auth via the subnet whitelist in `qbittorrent/config/qBittorrent/qBittorrent.conf`.
 
 There are no seeded users — create the first account via `POST /api/auth/register`.
 
@@ -126,7 +126,7 @@ There are no seeded users — create the first account via `POST /api/auth/regis
 - Subtitles: independent WebVTT translations per movie/episode (`/api/video/subtitles`), selectable with any dub; legacy per-voiceover subtitles are still served in the same `subtitles[]` list
 - Automatic processing: movie poster frames from the uploaded video; gallery photos are recompressed to ≤2048 px and get a square 640 px preview on create (preview can be rebuilt on demand)
 - User-owned photo albums and photos with pagination, album filters and cover images
-- Torrent downloads via qBittorrent: `/api/downloads` accepts a magnet or `.torrent`, reports progress, pause/resume/delete
+- Torrent downloads via qBittorrent: `/api/downloads` accepts a magnet or `.torrent`, reports progress, pause/resume/delete, and imports a finished video into the library with the normal probing/HLS pipeline
 - Health checks on every service, OpenAPI on the gateway
 
 ## Not there yet

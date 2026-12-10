@@ -49,6 +49,7 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
@@ -57,8 +58,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -81,6 +84,24 @@ public class MediaStorageService {
     private static final String MANIFEST_FILE = "manifest.json";
     private static final String STATUS_FILE = "status.json";
     private static final Pattern OBJECT_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+
+    private static final Set<String> VIDEO_EXTENSIONS = Set.of(
+            "mkv", "mp4", "webm", "avi", "mov", "m4v", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg", "ogv");
+
+    private static final Map<String, String> VIDEO_CONTENT_TYPES = Map.ofEntries(
+            Map.entry("mkv", "video/x-matroska"),
+            Map.entry("mp4", "video/mp4"),
+            Map.entry("m4v", "video/mp4"),
+            Map.entry("webm", "video/webm"),
+            Map.entry("avi", "video/x-msvideo"),
+            Map.entry("mov", "video/quicktime"),
+            Map.entry("ts", "video/mp2t"),
+            Map.entry("m2ts", "video/mp2t"),
+            Map.entry("wmv", "video/x-ms-wmv"),
+            Map.entry("flv", "video/x-flv"),
+            Map.entry("mpg", "video/mpeg"),
+            Map.entry("mpeg", "video/mpeg"),
+            Map.entry("ogv", "video/ogg"));
 
     private static final Map<String, String> EXTENSIONS = Map.ofEntries(
             Map.entry("audio/mpeg", "mp3"),
@@ -126,6 +147,10 @@ public class MediaStorageService {
     String secretKey;
     @ConfigProperty(name = "media.image.jpeg-quality", defaultValue = "0.85")
     double imageJpegQuality;
+
+    /** Root of the read-only torrent downloads mount, see docker-compose. */
+    @ConfigProperty(name = "media.imports.root", defaultValue = "/downloads")
+    String importsRoot;
 
     @ConfigProperty(name = "media.hls.enabled", defaultValue = "true")
     boolean hlsEnabled;
@@ -418,6 +443,86 @@ public class MediaStorageService {
                 process.destroyForcibly();
             }
         }
+    }
+
+    /**
+     * Copies a downloaded torrent (a single file or a folder) into S3 so it can be
+     * attached to a movie/episode exactly like a browser upload. The local file is left
+     * in place — it disappears together with the torrent when the user asks for it.
+     */
+    public MediaResponse importVideoFile(MediaRequest request) {
+        String sourcePath = request.sourcePath();
+        if (sourcePath == null || sourcePath.isBlank()) {
+            throw new BadRequestException("sourcePath is required");
+        }
+        Path source = resolveImportSource(sourcePath);
+        String extension = extensionOf(source.getFileName().toString());
+        String key = "video/imported/" + UUID.randomUUID() + "." + extension;
+        String contentType = VIDEO_CONTENT_TYPES.getOrDefault(extension, "application/octet-stream");
+        try {
+            s3Client.putObject(
+                    r -> r.bucket(bucket).key(key).contentType(contentType).build(),
+                    RequestBody.fromFile(source));
+        } catch (Exception e) {
+            LOGGER.warnf(e, "Cannot import %s", source);
+            throw new BadRequestException("Cannot copy " + source.getFileName() + " to storage: " + e.getMessage());
+        }
+        LOGGER.infof("Imported %s -> %s", source, key);
+        return MediaResponse.builder()
+                .urls(List.of(presignGet(key, MediaUrlType.VIDEO)))
+                .durationSeconds(probeDuration(key))
+                .build();
+    }
+
+    private Path resolveImportSource(String requested) {
+        Path root;
+        try {
+            root = Path.of(importsRoot).toRealPath();
+        } catch (IOException e) {
+            throw new BadRequestException("Downloads directory is not mounted: " + importsRoot);
+        }
+        Path target;
+        try {
+            target = Path.of(requested).toAbsolutePath().normalize();
+            if (!Files.exists(target)) {
+                throw new BadRequestException("Downloaded file not found: " + requested);
+            }
+            target = target.toRealPath();
+        } catch (InvalidPathException e) {
+            throw new BadRequestException("Invalid source path");
+        } catch (IOException e) {
+            throw new BadRequestException("Downloaded file not found: " + requested);
+        }
+        if (!target.startsWith(root)) {
+            throw new BadRequestException("Downloaded file is outside " + importsRoot);
+        }
+        if (Files.isDirectory(target)) {
+            return largestVideo(target);
+        }
+        if (!isVideoFile(target)) {
+            throw new BadRequestException("Not a video file: " + target.getFileName());
+        }
+        return target;
+    }
+
+    private Path largestVideo(Path directory) {
+        try (var files = Files.walk(directory)) {
+            return files.filter(Files::isRegularFile)
+                    .filter(MediaStorageService::isVideoFile)
+                    .max(Comparator.comparingLong(file -> file.toFile().length()))
+                    .orElseThrow(() -> new BadRequestException("No video file in " + directory.getFileName()));
+        } catch (IOException e) {
+            throw new BadRequestException("Cannot scan " + directory.getFileName() + ": " + e.getMessage());
+        }
+    }
+
+    private static boolean isVideoFile(Path file) {
+        return VIDEO_EXTENSIONS.contains(extensionOf(file.getFileName().toString()));
+    }
+
+    private static String extensionOf(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot < 0 || dot == name.length() - 1 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
     /**

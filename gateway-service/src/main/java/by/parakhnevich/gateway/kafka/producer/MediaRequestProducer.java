@@ -21,6 +21,9 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
     /** Image/video processing and ffprobe can outlive the default request/reply timeout. */
     private static final long MEDIA_TIMEOUT_SECONDS = 60;
 
+    /** Copying a downloaded torrent (up to tens of GB) into S3 runs on the media request too. */
+    private static final long IMPORT_TIMEOUT_SECONDS = 900;
+
     public MediaRequestProducer(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper) {
         super(kafkaTemplate, objectMapper, "media-request", MediaResponse.class,
                 MediaResponse::requestId,
@@ -111,6 +114,19 @@ public class MediaRequestProducer extends RequestReplyClient<MediaResponse> {
                 .operation(MediaRequest.Operation.PROCESS_VIDEO)
                 .audioKey(key)
                 .build());
+    }
+
+    /**
+     * Copies a local torrent download into S3 and returns the new video/ key, so it can be
+     * attached to a movie/episode like a normally uploaded file.
+     */
+    public CompletableFuture<MediaResponse> importVideoFile(String sourcePath) throws JsonProcessingException {
+        var request = MediaRequest.builder()
+                .operation(MediaRequest.Operation.IMPORT_VIDEO)
+                .kind(MediaRequest.MediaKind.VIDEO)
+                .sourcePath(sourcePath)
+                .build();
+        return super.send(request.requestId(), request, IMPORT_TIMEOUT_SECONDS);
     }
 
     public CompletableFuture<MediaResponse> createDownloadUrls(String audioKey, String subtitleKey)

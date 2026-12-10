@@ -30,7 +30,12 @@ public record MediaRequest(
         /** Archive name (without extension) for EXPORT_COLLECTION. */
         String archiveName,
         /** Tracks of the release archive; tags are written into each remuxed audio entry. */
-        List<ExportEntry> exportEntries
+        List<ExportEntry> exportEntries,
+        /**
+         * Local file or directory for IMPORT_VIDEO: a downloaded torrent path. A directory
+         * is scanned for the largest video file.
+         */
+        String sourcePath
 ) {
     public MediaRequest {
         if (requestId == null) requestId = UUID.randomUUID().toString();
@@ -47,6 +52,11 @@ public record MediaRequest(
         PROCESS_IMAGE,
         /** Extracts a JPEG poster frame from the video at audioKey. */
         PROCESS_VIDEO,
+        /**
+         * Copies a downloaded file at sourcePath into S3 under the video/ prefix and probes
+         * its duration; the returned key is then attached like a normally uploaded video.
+         */
+        IMPORT_VIDEO,
         /**
          * Converts the uncompressed audio (WAV/AIFF) at audioKey to FLAC without quality loss
          * and asynchronously swaps the audio key of the track (objectId) to the converted copy.

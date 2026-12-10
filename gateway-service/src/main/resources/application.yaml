@@ -63,5 +63,6 @@ downloads:
   default-save-path: ${DOWNLOAD_DEFAULT_SAVE_PATH:/downloads}
   save-path-root: ${DOWNLOAD_SAVE_PATH_ROOT:/downloads}
   max-torrent-mb: ${DOWNLOAD_MAX_TORRENT_MB:10}
+  import-timeout-seconds: ${DOWNLOAD_IMPORT_TIMEOUT_SECONDS:900}
   connect-timeout-seconds: 5
   read-timeout-seconds: 60

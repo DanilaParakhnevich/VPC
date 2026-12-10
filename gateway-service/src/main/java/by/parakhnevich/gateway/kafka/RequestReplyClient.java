@@ -60,6 +60,12 @@ public abstract class RequestReplyClient<T> {
     }
 
     protected CompletableFuture<T> send(String requestId, Object request) throws JsonProcessingException {
+        return send(requestId, request, timeoutSeconds);
+    }
+
+    /** Per-request override for work that can outlive the client default (e.g. large copies). */
+    protected CompletableFuture<T> send(String requestId, Object request, long timeoutSeconds)
+            throws JsonProcessingException {
         var future = new CompletableFuture<T>();
         pendingRequests.put(requestId, future);
 

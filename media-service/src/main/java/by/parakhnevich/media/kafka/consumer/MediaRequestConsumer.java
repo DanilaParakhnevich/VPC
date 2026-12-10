@@ -65,6 +65,7 @@ public class MediaRequestConsumer {
             case PROCESS_IMAGE -> base()
                     .urls(storageService.processImage(request.audioKey(), request.preset())).build();
             case PROCESS_VIDEO -> base().urls(storageService.processVideo(request.audioKey())).build();
+            case IMPORT_VIDEO -> storageService.importVideoFile(request);
             case COMPRESS_AUDIO -> storageService.compressAudio(request);
             case PACKAGE_VIDEO -> storageService.packageVideo(request);
             case PACKAGE_AUDIO -> storageService.packageAudio(request);

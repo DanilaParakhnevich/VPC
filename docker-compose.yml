@@ -94,6 +94,7 @@ services:
       DOWNLOAD_DEFAULT_SAVE_PATH: /downloads
       DOWNLOAD_SAVE_PATH_ROOT: /downloads
       DOWNLOAD_MAX_TORRENT_MB: ${DOWNLOAD_MAX_TORRENT_MB:-10}
+      DOWNLOAD_IMPORT_TIMEOUT_SECONDS: ${DOWNLOAD_IMPORT_TIMEOUT_SECONDS:-900}
       JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
     ports:
       - "${GATEWAY_SERVICE_SERVER_PORT:-8080}:8080"
@@ -247,6 +248,8 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-any}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-any}
       S3_BUCKET: ${S3_BUCKET:-media}
+      # Torrent downloads are copied from here into S3 when imported into the library.
+      MEDIA_IMPORTS_ROOT: /downloads
       LOG_LEVEL: ${MEDIA_LOG_LEVEL:-DEBUG}
       JAVA_TOOL_OPTIONS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005
     ports:
@@ -254,6 +257,7 @@ services:
       - "${MEDIA_SERVICE_DEBUGGER_PORT:-5008}:5005"
     volumes:
       - media_logs:/var/log/media-service
+      - ${DOWNLOADS_PATH:-./downloads}:/downloads:ro
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8080/q/health" ]
       interval: 30s

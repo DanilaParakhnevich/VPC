@@ -1,7 +1,9 @@
 package by.parakhnevich.gateway.controller.download;
 
+import by.parakhnevich.common.dto.response.media.MediaResponse;
 import by.parakhnevich.gateway.domain.dto.request.download.AddTorrentRequestDto;
 import by.parakhnevich.gateway.domain.dto.response.download.TorrentDto;
+import by.parakhnevich.gateway.kafka.producer.MediaRequestProducer;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -28,9 +30,11 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -49,6 +53,7 @@ public class DownloadController {
             };
 
     private final RestClient qbittorrent;
+    private final MediaRequestProducer mediaProducer;
 
     @Value("${downloads.default-save-path:/downloads}")
     private String defaultSavePath = "/downloads";
@@ -59,8 +64,12 @@ public class DownloadController {
     @Value("${downloads.max-torrent-mb:10}")
     private long maxTorrentMb = 10;
 
-    public DownloadController(RestClient qbittorrentRestClient) {
+    @Value("${downloads.import-timeout-seconds:900}")
+    private long importTimeoutSeconds = 900;
+
+    public DownloadController(RestClient qbittorrentRestClient, MediaRequestProducer mediaProducer) {
         this.qbittorrent = qbittorrentRestClient;
+        this.mediaProducer = mediaProducer;
     }
 
     @Operation(summary = "Add a torrent (magnet or .torrent file)",
@@ -125,6 +134,95 @@ public class DownloadController {
             return upstreamError(e);
         } catch (ResourceAccessException e) {
             return unavailable(e);
+        }
+    }
+
+    @Operation(summary = "Import a completed download into the library",
+            description = "Copies the downloaded video into S3 and returns its videoKey. "
+                    + "Attach it with PUT /api/video/{movies|episodes}/{id}/media afterwards — "
+                    + "probing, poster generation and HLS packaging run exactly as for a normal upload.")
+    @PostMapping("/{hash}/import")
+    public ResponseEntity<?> importTorrent(@PathVariable String hash) {
+        if (!TORRENT_HASH.matcher(hash).matches()) {
+            return badHash(hash);
+        }
+        TorrentDto torrent;
+        try {
+            var torrents = qbittorrent.get()
+                    .uri(uriBuilder -> uriBuilder.path("/api/v2/torrents/info")
+                            .queryParam("hashes", hash)
+                            .build())
+                    .retrieve()
+                    .body(TORRENT_LIST);
+            if (torrents == null || torrents.isEmpty()) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("message", "Torrent not found: " + hash));
+            }
+            torrent = torrents.get(0);
+        } catch (RestClientResponseException e) {
+            return upstreamError(e);
+        } catch (ResourceAccessException e) {
+            return unavailable(e);
+        }
+
+        if (torrent.progress() == null || torrent.progress() < 0.999) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("message", "The torrent is not complete yet"));
+        }
+        String contentPath = torrent.contentPath();
+        if (contentPath == null || contentPath.isBlank()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "qBittorrent did not report a content path"));
+        }
+        if (!isInsideDownloads(contentPath)) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Downloaded path is outside " + savePathRoot));
+        }
+
+        try {
+            var media = mediaProducer.importVideoFile(contentPath)
+                    .get(importTimeoutSeconds, TimeUnit.SECONDS);
+            if (!media.isSuccess()) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                        .body(Map.of("message", media.message() == null ? "Import failed" : media.message()));
+            }
+            String videoKey = media.urls().stream()
+                    .filter(url -> url.type() == MediaResponse.MediaUrlType.VIDEO)
+                    .map(MediaResponse.MediaUrl::key)
+                    .findFirst()
+                    .orElse(null);
+            if (videoKey == null) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                        .body(Map.of("message", "media-service returned no video key"));
+            }
+            var body = new LinkedHashMap<String, Object>();
+            body.put("videoKey", videoKey);
+            body.put("durationSeconds", media.durationSeconds());
+            body.put("contentPath", contentPath);
+            body.put("name", torrent.name());
+            LOGGER.info("Imported torrent " + hash + " -> " + videoKey);
+            return ResponseEntity.ok(body);
+        } catch (java.util.concurrent.TimeoutException e) {
+            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                    .body(Map.of("message", "Import did not finish in time"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Import was interrupted"));
+        } catch (Exception e) {
+            LOGGER.error("Cannot import torrent " + hash, e);
+            return ResponseEntity.internalServerError()
+                    .body(Map.of("message", "Import failed: " + e.getMessage()));
+        }
+    }
+
+    /** The media-service mounts the same host directory at the same container path. */
+    private boolean isInsideDownloads(String path) {
+        try {
+            return Path.of(path).toAbsolutePath().normalize()
+                    .startsWith(Path.of(savePathRoot).toAbsolutePath().normalize());
+        } catch (InvalidPathException e) {
+            return false;
         }
     }
 
